@@ -268,8 +268,10 @@ def _probe_abort_marker_exists(
 ) -> bool:
     import shutil as _shutil, subprocess as _subprocess
 
-    # Never accept a bare lstat/rename positive without regular-file descriptor open or external cat confirmation,
-    # and explicitly reject directories (on BSD/macOS open(dir, O_RDONLY) succeeds on directories!).
+    # Never accept a bare lstat/rename positive without non-following regular-file descriptor confirmation,
+    # and explicitly reject both directories and symlinks even across stale negative lstat responses!
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    symlink_errnos = {getattr(errno, "ELOOP", 40), getattr(errno, "EMLINK", 31)}
     lstat_err: OSError | None = None
     try:
         st_ap = os.lstat(ap)
@@ -282,19 +284,38 @@ def _probe_abort_marker_exists(
         if propagate_io_errors:
             raise
     try:
-        afd = os.open(str(ap), os.O_RDONLY)
+        os.readlink(ap)
+        return False
+    except FileNotFoundError:
+        pass
+    except OSError as rl_exc:
+        if rl_exc.errno != errno.EINVAL:
+            if rl_exc.errno in (errno.EISDIR,):
+                return False
+            if propagate_io_errors:
+                raise
+    try:
+        afd = os.open(str(ap), os.O_RDONLY | nofollow)
         try:
             st_afd = os.fstat(afd)
         finally:
             os.close(afd)
         if not stat.S_ISREG(st_afd.st_mode):
             return False
+        try:
+            st_post = os.lstat(ap)
+            if not stat.S_ISREG(st_post.st_mode) or (st_post.st_dev, st_post.st_ino) != (st_afd.st_dev, st_afd.st_ino):
+                return False
+        except FileNotFoundError:
+            pass
         return True
     except IsADirectoryError:
         return False
     except FileNotFoundError:
         pass
-    except OSError:
+    except OSError as o_exc:
+        if o_exc.errno in symlink_errnos:
+            return False
         if propagate_io_errors:
             raise
     if check_cat:
@@ -311,6 +332,24 @@ def _probe_abort_marker_exists(
                 raise
             return False
         if proc.returncode == 0:
+            try:
+                os.readlink(ap)
+                return False
+            except FileNotFoundError:
+                pass
+            except OSError as rl2:
+                if rl2.errno != errno.EINVAL and propagate_io_errors:
+                    raise
+            try:
+                st_cat = os.lstat(ap)
+                if not stat.S_ISREG(st_cat.st_mode):
+                    return False
+            except FileNotFoundError:
+                pass
+            except OSError:
+                if propagate_io_errors:
+                    raise
+                return False
             return True
         err_low = (proc.stderr or b"").lower()
         if b"is a directory" in err_low or b"eisdir" in err_low:
@@ -324,7 +363,7 @@ def _probe_abort_marker_exists(
     elif allow_rename_probe and lstat_err is None:
         try:
             os.rename(ap, ap)
-            afd2 = os.open(str(ap), os.O_RDONLY)
+            afd2 = os.open(str(ap), os.O_RDONLY | nofollow)
             try:
                 st_afd2 = os.fstat(afd2)
             finally:
@@ -332,7 +371,9 @@ def _probe_abort_marker_exists(
             return stat.S_ISREG(st_afd2.st_mode)
         except (FileNotFoundError, IsADirectoryError):
             pass
-        except OSError:
+        except OSError as o2_exc:
+            if o2_exc.errno in symlink_errnos:
+                return False
             if propagate_io_errors:
                 raise
     return False
@@ -941,6 +982,7 @@ def _heal_destination_to_winner_after_fenced_replace(
     canonical_mutated: bool = True,
     unlink_on_empty: bool = True,
     failed_cand_sig: tuple[int, str] | None = None,
+    cand_ident: tuple[int, int] | None = None,
 ) -> None:
     """Revoke failed/expired generation and converge dst_p to the highest remaining valid generation (older or newer)."""
     my_pair = (my_epoch, my_seq)
@@ -1221,10 +1263,38 @@ def _heal_destination_to_winner_after_fenced_replace(
                             empty_confirm_streak = 0
                             max_attempts = min(30, max(max_attempts, attempt + 4))
                             continue
+                        can_unl_empty = True
                         try:
-                            os.unlink(dst_p)
+                            st_emp = os.lstat(dst_p)
+                            if (cand_ident is not None and (st_emp.st_dev, st_emp.st_ino) != cand_ident) or (
+                                lock is not None and lock.is_fenced
+                            ):
+                                guard_emp = _highest_valid_epoch_commit(
+                                    dst_p,
+                                    0,
+                                    lock=lock,
+                                    propagate_io_errors=True,
+                                    require_settled_lock_epochs=settled_req,
+                                    ignore_pending_pair=my_pair,
+                                    settled_epoch_floor=eff_settled_floor,
+                                    probe_open_on_missing=True,
+                                )
+                                if (guard_emp is not None and (guard_emp[0], guard_emp[1]) != my_pair) or (
+                                    cand_ident is not None and (st_emp.st_dev, st_emp.st_ino) != cand_ident
+                                ):
+                                    if guard_emp is not None and (guard_emp[0], guard_emp[1]) != my_pair:
+                                        highest_seen_winner = guard_emp
+                                        empty_confirm_streak = 0
+                                        max_attempts = min(30, max(max_attempts, attempt + 4))
+                                        continue
+                                    can_unl_empty = False
                         except FileNotFoundError:
-                            pass
+                            can_unl_empty = False
+                        if can_unl_empty:
+                            try:
+                                os.unlink(dst_p)
+                            except FileNotFoundError:
+                                pass
                         last_heal_err = None
                         restart_after_empty = False
                         for confirm_idx in range(3):
@@ -1268,6 +1338,7 @@ def _heal_destination_to_winner_after_fenced_replace(
                         require_settled_lock_epochs=settled_req,
                         ignore_pending_pair=my_pair,
                         settled_epoch_floor=eff_settled_floor,
+                        probe_open_on_missing=True,
                     )
                     if _is_epoch_pair_aborted(dst_p, win_e, win_s, check_cat=True, propagate_io_errors=True) or not _same_winner_identity(recheck_del, win_e, win_s, win_rec):
                         if _is_epoch_pair_aborted(dst_p, win_e, win_s, check_cat=True, propagate_io_errors=True):
@@ -1296,12 +1367,59 @@ def _heal_destination_to_winner_after_fenced_replace(
                                 require_settled_lock_epochs=settled_req,
                                 ignore_pending_pair=my_pair,
                                 settled_epoch_floor=eff_settled_floor,
+                                probe_open_on_missing=True,
                             )
                             if _is_epoch_pair_aborted(dst_p, win_e, win_s, check_cat=True, propagate_io_errors=True) or not _same_winner_identity(
                                 mid_del, win_e, win_s, win_rec
                             ):
                                 highest_seen_winner = (
                                     mid_del if (mid_del is not None and (mid_del[0], mid_del[1]) != my_pair) else None
+                                )
+                                restart_after_del = True
+                                break
+                        # Final non-interrupted inode & fence sandwich immediately before os.unlink(dst_p):
+                        # verify fence before and after descriptor fstat so a pause on any metadata check never deletes a successor!
+                        _pre_fenced = bool(lock is not None and lock.is_fenced)
+                        st_pre_u = None
+                        st_fd_u = None
+                        try:
+                            st_pre_u = os.lstat(dst_p)
+                            _ufd_g = os.open(str(dst_p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                            try:
+                                st_fd_u = os.fstat(_ufd_g)
+                            finally:
+                                os.close(_ufd_g)
+                        except FileNotFoundError:
+                            st_pre_u = None
+                        except OSError as _uo_exc:
+                            if _uo_exc.errno not in (getattr(errno, "ELOOP", 40), getattr(errno, "EMLINK", 31), errno.EISDIR):
+                                raise
+                        _post_fenced = _pre_fenced or bool(lock is not None and lock.is_fenced)
+                        if not _post_fenced and lock is not None and lock._epoch is not None:
+                            try:
+                                _dfd_g = os.open(str(lock._done_path(int(lock._epoch))), os.O_RDONLY)
+                                os.close(_dfd_g)
+                                _post_fenced = True
+                            except OSError:
+                                pass
+                        _ident_mismatch = cand_ident is not None and (
+                            (st_pre_u is not None and (st_pre_u.st_dev, st_pre_u.st_ino) != cand_ident)
+                            or (st_fd_u is not None and (st_fd_u.st_dev, st_fd_u.st_ino) != cand_ident)
+                        )
+                        if (st_pre_u is not None or st_fd_u is not None) and (_ident_mismatch or _post_fenced):
+                            guard_del = _highest_valid_epoch_commit(
+                                dst_p,
+                                0,
+                                lock=lock,
+                                propagate_io_errors=True,
+                                require_settled_lock_epochs=settled_req,
+                                ignore_pending_pair=my_pair,
+                                settled_epoch_floor=eff_settled_floor,
+                                probe_open_on_missing=True,
+                            )
+                            if not _same_winner_identity(guard_del, win_e, win_s, win_rec) or _ident_mismatch:
+                                highest_seen_winner = (
+                                    guard_del if (guard_del is not None and (guard_del[0], guard_del[1]) != my_pair) else None
                                 )
                                 restart_after_del = True
                                 break
@@ -1386,6 +1504,7 @@ def _heal_destination_to_winner_after_fenced_replace(
                     require_settled_lock_epochs=settled_req,
                     ignore_pending_pair=my_pair,
                     settled_epoch_floor=eff_settled_floor,
+                    probe_open_on_missing=True,
                 )
                 if _is_epoch_pair_aborted(dst_p, win_e, win_s) or not _same_winner_identity(recheck, win_e, win_s, win_rec):
                     heal_tmp.unlink(missing_ok=True)
@@ -1403,8 +1522,50 @@ def _heal_destination_to_winner_after_fenced_replace(
                         f"Pre-replace recheck changed/lost un-aborted winner {(win_e, win_s)} -> "
                         f"{None if recheck is None else (recheck[0], recheck[1])} on {dst_p}",
                     )
-                os.replace(heal_tmp, dst_p)
-                heal_tmp = None
+                already_matches_win = False
+                try:
+                    st_live = os.lstat(dst_p)
+                    if stat.S_ISREG(st_live.st_mode) and int(st_live.st_size) == int(win_rec["len"]):
+                        h_cur = hashlib.sha256()
+                        n_cur = 0
+                        with open(dst_p, "rb") as cfh:
+                            while True:
+                                c_b = cfh.read(_STREAM_CHUNK)
+                                if not c_b:
+                                    break
+                                h_cur.update(c_b)
+                                n_cur += len(c_b)
+                        if n_cur == int(win_rec["len"]) and h_cur.hexdigest() == win_rec["sha256"]:
+                            already_matches_win = True
+                except FileNotFoundError:
+                    st_live = None
+                if already_matches_win:
+                    heal_tmp.unlink(missing_ok=True)
+                    heal_tmp = None
+                else:
+                    if st_live is not None and (
+                        (cand_ident is not None and (st_live.st_dev, st_live.st_ino) != cand_ident)
+                        or (lock is not None and lock.is_fenced)
+                    ):
+                        guard_live = _highest_valid_epoch_commit(
+                            dst_p,
+                            0,
+                            lock=lock,
+                            propagate_io_errors=True,
+                            require_settled_lock_epochs=settled_req,
+                            ignore_pending_pair=my_pair,
+                            settled_epoch_floor=eff_settled_floor,
+                            probe_open_on_missing=True,
+                        )
+                        if not _same_winner_identity(guard_live, win_e, win_s, win_rec):
+                            heal_tmp.unlink(missing_ok=True)
+                            heal_tmp = None
+                            highest_seen_winner = (
+                                guard_live if (guard_live is not None and (guard_live[0], guard_live[1]) != my_pair) else None
+                            )
+                            continue
+                    os.replace(heal_tmp, dst_p)
+                    heal_tmp = None
                 last_heal_err = None
                 restart_after_win = False
                 for confirm_idx in range(3):
@@ -2045,6 +2206,7 @@ def publish_bytes_fuse_safe(
     raw_move_completed = [False]
     initial_preservation_attempted = [False]
     canon_ever_replaced = [False]
+    cand_ident_box: list[tuple[int, int] | None] = [None]
     unv_raw_p = dst_p.parent / f".{dst_p.name}.mve_unversioned_raw"
     dest_mutated = [False]
     dst_existed_box = [dst_existed]
@@ -2221,6 +2383,8 @@ def publish_bytes_fuse_safe(
             dest_mutated[0] = True
             canon_replace_attempted = True
             canon_ever_replaced[0] = True
+            st_cand_tmp = os.lstat(tmp_p)
+            cand_ident_box[0] = (st_cand_tmp.st_dev, st_cand_tmp.st_ino)
             os.replace(tmp_p, dst_p)
             replaced = True
             fence_err: BaseException | None = None
@@ -2263,6 +2427,7 @@ def publish_bytes_fuse_safe(
                         expect_unversioned_raw=raw_preserved[0],
                         canonical_mutated=True,
                         failed_cand_sig=(exp_len, exp_sha),
+                        cand_ident=cand_ident_box[0],
                     )
                     if fence_err is not None:
                         raise fence_err
@@ -2324,6 +2489,7 @@ def publish_bytes_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise
     if ok:
@@ -2350,6 +2516,7 @@ def publish_bytes_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise
     _fenced_replace(tmp2)
@@ -2377,6 +2544,7 @@ def publish_bytes_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise
     if not ok:
@@ -2392,6 +2560,7 @@ def publish_bytes_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise RuntimeError(
             f"Destination content verification failed after FUSE-safe publish on {dst_p}: "
@@ -2493,6 +2662,7 @@ def publish_file_fuse_safe(
     raw_move_completed = [False]
     initial_preservation_attempted = [False]
     canon_ever_replaced = [False]
+    cand_ident_box: list[tuple[int, int] | None] = [None]
     unv_raw_p = dst_p.parent / f".{dst_p.name}.mve_unversioned_raw"
     dest_mutated = [False]
     dst_existed_box = [dst_existed]
@@ -2669,6 +2839,8 @@ def publish_file_fuse_safe(
             dest_mutated[0] = True
             canon_replace_attempted = True
             canon_ever_replaced[0] = True
+            st_cand_tmp = os.lstat(tmp_p)
+            cand_ident_box[0] = (st_cand_tmp.st_dev, st_cand_tmp.st_ino)
             os.replace(tmp_p, dst_p)
             replaced = True
             fence_err: BaseException | None = None
@@ -2711,6 +2883,7 @@ def publish_file_fuse_safe(
                         expect_unversioned_raw=raw_preserved[0],
                         canonical_mutated=True,
                         failed_cand_sig=(exp_len, exp_sha),
+                        cand_ident=cand_ident_box[0],
                     )
                     if fence_err is not None:
                         raise fence_err
@@ -2772,6 +2945,7 @@ def publish_file_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise
     if not ok:
@@ -2794,6 +2968,7 @@ def publish_file_fuse_safe(
                     expect_unversioned_base=has_unv_base,
                     expect_unversioned_raw=raw_preserved[0],
                     failed_cand_sig=(exp_len, exp_sha),
+                    cand_ident=cand_ident_box[0],
                 )
             raise
         _fenced_replace(tmp2)
@@ -2820,6 +2995,7 @@ def publish_file_fuse_safe(
                     expect_unversioned_base=has_unv_base,
                     expect_unversioned_raw=raw_preserved[0],
                     failed_cand_sig=(exp_len, exp_sha),
+                    cand_ident=cand_ident_box[0],
                 )
             raise
 
@@ -2836,6 +3012,7 @@ def publish_file_fuse_safe(
                 expect_unversioned_base=has_unv_base,
                 expect_unversioned_raw=raw_preserved[0],
                 failed_cand_sig=(exp_len, exp_sha),
+                cand_ident=cand_ident_box[0],
             )
         raise RuntimeError(
             f"Destination content verification failed after FUSE-safe file publish on {dst_p}: "
@@ -2860,6 +3037,7 @@ def _retire_ckpt_tx_seq(parent_d: Path, ckpt_name: str, tx_seq: int | None, ckpt
                 ufd = -1
                 ufh.write(payload_u)
             os.replace(ut_p, unseq_p)
+            _refresh_fuse_cache_nondestructive(unseq_p)
         except BaseException:
             if ufd >= 0:
                 try:
@@ -2883,6 +3061,7 @@ def _retire_ckpt_tx_seq(parent_d: Path, ckpt_name: str, tx_seq: int | None, ckpt
             rfd = -1
             rfh.write(payload)
         os.replace(rt_p, ret_p)
+        _refresh_fuse_cache_nondestructive(ret_p)
     except BaseException:
         if rfd >= 0:
             try:
@@ -3899,7 +4078,17 @@ def verify_or_wipe_ckpt_backend_emptiness_tx(
                     tp.unlink(missing_ok=True)
             else:
                 os.replace(tp, tx_p)
-                if tx_p.read_bytes() != payload:
+                _refresh_fuse_cache_nondestructive(tx_p)
+                rb_ok = False
+                for _rb_delay in _phase2_verify_delays(tx_p, True):
+                    if _rb_delay > 0.0:
+                        time.sleep(_rb_delay)
+                        ckpt_lock.assert_active()
+                        _refresh_fuse_cache_nondestructive(tx_p)
+                    if tx_p.read_bytes() == payload:
+                        rb_ok = True
+                        break
+                if not rb_ok:
                     raise OSError(errno.EIO, f"Read-back mismatch after journal update on {tx_p}")
         except BaseException:
             if tfd >= 0:
@@ -3934,6 +4123,7 @@ def verify_or_wipe_ckpt_backend_emptiness_tx(
                 sfd = -1
                 sfh.write((json.dumps({"tx_seq": tx_seq, "pseq": tx_pseq, "stage_dir": stage_d.name}) + "\n").encode("utf-8"))
             os.replace(stp, sealed_tx_p)
+            _refresh_fuse_cache_nondestructive(sealed_tx_p)
         except BaseException:
             if sfd >= 0:
                 try:
@@ -4296,7 +4486,7 @@ class CrossFSLock:
                     raise
 
             # 2. Attempt direct kernel flock on target filesystem unless FUSE lease mode is forced.
-            #    NOTE: Some object-storage FUSE drivers raises OSError(Errno 95 / EOPNOTSUPP) directly inside
+            #    NOTE: Object-storage FUSE mounts raise OSError(Errno 95 / EOPNOTSUPP) directly inside
             #    open(existing_file, "a+") as well as inside fcntl.flock(); BOTH must fall back cleanly
             #    to the append-only monotonic FUSE epoch lease protocol.
             force_lease = os.environ.get("MVE_FORCE_FUSE_LEASE_LOCK") == "1" or host_flock_unsupported
