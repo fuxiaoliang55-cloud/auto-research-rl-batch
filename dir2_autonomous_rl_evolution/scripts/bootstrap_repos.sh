@@ -59,10 +59,10 @@ for entry in entries:
         if any(path.iterdir()):
             raise SystemExit(f"Refusing to initialize a nonempty directory: {path}")
         git(path, "init", "-q")
-        git(path, "config", "core.symlinks", "false")
         git(path, "remote", "add", "origin", url)
     if git(path, "remote", "get-url", "origin") != url:
         raise SystemExit(f"Unexpected upstream in {path}")
+    git(path, "config", "core.symlinks", "false")
     if git(path, "status", "--porcelain", "--untracked-files=all"):
         raise SystemExit(f"Refusing a dirty checkout: {path}")
     head = subprocess.run([*GIT_BASE, "-C", str(path), "rev-parse", "--verify", "HEAD"],

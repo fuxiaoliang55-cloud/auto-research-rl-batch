@@ -118,26 +118,53 @@ finalize_scaling() {
     done
     python3 -B "$root/eval/verify_eval_lock.py"
     mkdir -p "$out"
-    local stage_parent=/tmp
-    if [[ -r /proc/mounts ]]; then
-        stage_parent="$(python3 -B -c '
-import os
+    local stage_parent
+    stage_parent="$(python3 -B -c '
+import os, re, subprocess, sys
 from pathlib import Path
+LOCAL_FS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs", "overlay", "apfs", "hfs", "zfs", "f2fs"}
+mt = os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts")
 def fst(p):
-    r=str(p.resolve()); bmp=""; bfs=""
-    for ln in open("/proc/mounts", encoding="utf-8", errors="ignore"):
-        ps=ln.split()
-        if len(ps)>=3:
-            mp,fs=ps[1].replace("\\040"," "),ps[2]
-            if (r==mp or r.startswith(mp.rstrip("/")+"/") or mp=="/") and len(mp)>=len(bmp): bmp,bfs=mp,fs
-    return bfs
-for c in (os.environ.get("MVE_POSIX_STAGE_DIR","").strip(),"/tmp","/var/tmp"):
-    if c and Path(c).is_dir() and os.access(c, os.W_OK|os.X_OK) and not fst(Path(c)).startswith("fuse"):
-        print(c); break
+    try: r = str(p.resolve())
+    except OSError: r = str(p.absolute())
+    bmp, bfs = "", ""
+    if "MVE_PROC_MOUNTS" in os.environ or (os.path.dirname(mt), os.path.basename(mt)) != ("/proc", "mounts") or Path(mt).exists() or sys.platform != "darwin":
+        try:
+            with open(mt, encoding="utf-8", errors="ignore") as fh:
+                for ln in fh:
+                    ps = ln.split()
+                    if len(ps) >= 3:
+                        mp, fs = ps[1].replace("\\040", " "), ps[2].lower()
+                        if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bmp): bmp, bfs = mp, fs
+        except OSError:
+            return "unknown"
+    else:
+        try:
+            proc = subprocess.run(["/sbin/mount"], capture_output=True, text=True, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return "unknown"
+        for ln in proc.stdout.splitlines():
+            m = re.match(r"^.+?\s+on\s+(/.*?)\s+\(([^,\s)]+)", ln)
+            if m:
+                mp, fs = m.group(1), m.group(2).lower()
+                if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bmp): bmp, bfs = mp, fs
+    return bfs if (bmp and bfs) else "unknown"
+for ic, c in enumerate((os.environ.get("MVE_POSIX_STAGE_DIR", "").strip(), "/tmp", "/var/tmp")):
+    if not c: continue
+    try:
+        p = Path(c)
+        if ic == 0 and p.is_symlink(): continue
+        rp = p.resolve(strict=True)
+        if rp.is_dir() and os.access(rp, os.W_OK | os.X_OK):
+            if fst(rp) in LOCAL_FS:
+                print(rp); break
+    except OSError:
+        continue
 else:
-    raise SystemExit("No non-FUSE local stage dir")
+    raise SystemExit("No verified non-FUSE local stage dir")
 ')"
-    fi
+    MVE_POSIX_STAGE_DIR="$stage_parent"
+    export MVE_POSIX_STAGE_DIR
     finalize_stage="$(mktemp -d "$stage_parent/.finalize-scaling.XXXXXX")"
     trap 'rm -rf -- "$finalize_stage"' EXIT
     local inputs scaling_metrics=()
@@ -161,43 +188,94 @@ else:
             --out-md "$finalize_stage/cohort_analysis_${scale}x.md"
     done
     python3 -B - "$finalize_stage" "$out" <<'PY'
-import errno, hashlib, os, sys, time
+import errno, hashlib, os, stat, sys, time
 from pathlib import Path
 IGN = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.EROFS)
 src_dir, dst_dir = Path(sys.argv[1]), Path(sys.argv[2])
 dst_dir.mkdir(parents=True, exist_ok=True)
+
+def _ok(p: Path, sz: int, dg: str) -> bool:
+    try:
+        if not p.is_symlink() and p.is_file() and p.stat().st_size == sz:
+            with p.open("rb") as f:
+                return hashlib.file_digest(f, "sha256").hexdigest() == dg
+    except OSError:
+        pass
+    return False
+
+def _copy_stream(sp: Path, dp: Path, fmode: int) -> tuple[int, str]:
+    h, tot = hashlib.sha256(), 0
+    with sp.open("rb") as fi, dp.open("wb") as fo:
+        exp_n = os.fstat(fi.fileno()).st_size
+        while buf := fi.read(16777216):
+            fo.write(buf); h.update(buf); tot += len(buf)
+        if tot != exp_n:
+            raise SystemExit(f"Short read while copying {sp} ({tot} != {exp_n})")
+        fo.flush()
+        try:
+            os.fsync(fo.fileno())
+        except OSError as exc:
+            if exc.errno not in IGN:
+                raise
+    os.chmod(dp, fmode)
+    return tot, h.hexdigest()
+
 for sf in sorted(src_dir.iterdir()):
     if not sf.is_file():
         continue
     df = dst_dir / sf.name
+    if df.is_symlink():
+        raise SystemExit(f"Refusing symlink destination: {df}")
+    existed = df.is_file()
+    prior_mode = stat.S_IMODE(df.lstat().st_mode) if existed else 0o644
+    bak = (dst_dir / f".{sf.name}.d2bak.{os.getpid()}.{time.time_ns()}") if existed else None
     tmp = dst_dir / f".{sf.name}.d2tmp.{os.getpid()}.{time.time_ns()}"
-    data = sf.read_bytes()
-    exp_sha = hashlib.sha256(data).hexdigest()
+    retain_backup = False
     try:
-        with tmp.open("wb") as fh:
-            fh.write(data)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError as exc:
-                if exc.errno not in IGN:
-                    raise
-        os.chmod(tmp, 0o644)
+        if existed and bak is not None:
+            bsz, bdg = _copy_stream(df, bak, prior_mode)
+            if not _ok(bak, bsz, bdg):
+                raise SystemExit(f"Backup verification failed before install: {bak}")
+        else:
+            bsz, bdg = 0, ""
+        tot, exp_sha = _copy_stream(sf, tmp, 0o644)
         for a in range(6):
-            if tmp.is_file() and tmp.stat().st_size == len(data):
+            if _ok(tmp, tot, exp_sha):
                 break
             time.sleep(0.25 * (a + 1))
         else:
             raise SystemExit(f"Staged size mismatch: {tmp}")
+        retain_backup = bak is not None
         os.replace(tmp, df)
         for a in range(6):
-            if df.is_file() and df.stat().st_size == len(data) and hashlib.sha256(df.read_bytes()).hexdigest() == exp_sha:
+            if _ok(df, tot, exp_sha):
+                retain_backup = False
                 break
             time.sleep(0.25 * (a + 1))
         else:
+            rec_err = None
+            try:
+                if existed and bak is not None:
+                    os.replace(bak, df)
+                    if not _ok(df, bsz, bdg):
+                        rec_err = "restored destination failed verification"
+                elif not existed:
+                    df.unlink(missing_ok=True)
+            except OSError as exc:
+                rec_err = str(exc)
+            if rec_err:
+                raise SystemExit(f"Published verification failed: {df} (recovery error: {rec_err})")
             raise SystemExit(f"Published verification failed: {df}")
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if bak is not None and not retain_backup:
+            try:
+                bak.unlink(missing_ok=True)
+            except OSError:
+                pass
 PY
     echo "Finalized scaling reports in $out"
 }

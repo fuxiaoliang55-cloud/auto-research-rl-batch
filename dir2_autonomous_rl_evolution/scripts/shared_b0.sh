@@ -74,8 +74,15 @@ def read_state(path, root):
         raise SystemExit(f"Missing selected B0 checkpoint: {path}")
     recorded = Path(state["checkpoint"])
     checkpoint = recorded.resolve()
+    cfg_path = checkpoint / "config.json"
+    valid_cfg = False
+    if not cfg_path.is_symlink() and cfg_path.is_file():
+        try:
+            valid_cfg = isinstance(json.loads(cfg_path.read_text(encoding="utf-8")), dict)
+        except (OSError, ValueError):
+            pass
     if (recorded.is_symlink() or not checkpoint.is_relative_to(root.resolve())
-            or not (checkpoint / "config.json").is_file()
+            or not valid_cfg
             or Path(selected["checkpoint"]).resolve() != checkpoint):
         raise SystemExit(f"Untrusted or invalid B0 checkpoint: {path}")
     return state, checkpoint
@@ -116,7 +123,7 @@ def validate_ready_marker(marker_path: Path, inv_sha: str) -> None:
             or type(doc.get("seed")) is not int or doc.get("seed") != int(seed)):
         raise SystemExit(f"Conflicting or incomplete canonical B0 publication: invalid marker {marker_path}")
     rec_sha = doc.get("inventory_sha256")
-    if rec_sha is not None and rec_sha != inv_sha:
+    if type(rec_sha) is not str or rec_sha != inv_sha:
         raise SystemExit(f"Conflicting or incomplete canonical B0 publication: marker inventory mismatch {marker_path}")
 
 

@@ -83,6 +83,62 @@ class TrialMatrix:
                     raise ValueError(f"Mismatched candidate/incumbent admission for {key}")
 
 
+def pick_local_posix_dir() -> str:
+    import os, re, subprocess
+    local_fs = {"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs", "overlay", "apfs", "hfs", "zfs", "f2fs"}
+    mt = os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts")
+
+    def fst(p: Path) -> str:
+        try:
+            r = str(p.resolve())
+        except OSError:
+            r = str(p.absolute())
+        bm, bf = "", ""
+        if (
+            "MVE_PROC_MOUNTS" in os.environ
+            or (os.path.dirname(mt), os.path.basename(mt)) != ("/proc", "mounts")
+            or Path(mt).exists()
+            or sys.platform != "darwin"
+        ):
+            try:
+                with open(mt, encoding="utf-8", errors="ignore") as fh:
+                    for ln in fh:
+                        ps = ln.split()
+                        if len(ps) >= 3:
+                            mp, fs = ps[1].replace("\\040", " "), ps[2].lower()
+                            if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bm):
+                                bm, bf = mp, fs
+            except OSError:
+                return "unknown"
+        else:
+            try:
+                proc = subprocess.run(["/sbin/mount"], capture_output=True, text=True, check=True)
+            except (OSError, subprocess.SubprocessError):
+                return "unknown"
+            for ln in proc.stdout.splitlines():
+                m = re.match(r"^.+?\s+on\s+(/.*?)\s+\(([^,\s)]+)", ln)
+                if m:
+                    mp, fs = m.group(1), m.group(2).lower()
+                    if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bm):
+                        bm, bf = mp, fs
+        return bf if (bm and bf) else "unknown"
+
+    for idx_c, cand in enumerate((os.environ.get("MVE_POSIX_STAGE_DIR", "").strip(), "/tmp", "/var/tmp")):
+        if not cand:
+            continue
+        try:
+            p = Path(cand)
+            if idx_c == 0 and p.is_symlink():
+                continue
+            rp = p.resolve(strict=True)
+            if rp.is_dir() and os.access(rp, os.W_OK | os.X_OK):
+                if fst(rp) in local_fs:
+                    return str(rp)
+        except OSError:
+            continue
+    raise ValueError("No verified non-FUSE local POSIX staging directory available")
+
+
 def merge_trials(core_paths, extended_paths, out_core, out_all, expected_seeds, canary_ids,
                  *, expected_pool=None, expected_scale=None):
     seeds = set(expected_seeds)
@@ -108,13 +164,9 @@ def merge_trials(core_paths, extended_paths, out_core, out_all, expected_seeds, 
     b0_provenance = {seed: {"extended": []} for seed in sorted(seeds)}
     core_count = extended_count = discarded_count = 0
     with ExitStack() as stack:
-        import errno, hashlib, os, time
+        import errno, hashlib, os, stat, time
         IGN = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.EROFS)
-        stage_base = None
-        for cand in (os.environ.get("MVE_POSIX_STAGE_DIR", "").strip(), "/tmp", "/var/tmp"):
-            if cand and Path(cand).is_dir() and os.access(cand, os.W_OK | os.X_OK):
-                stage_base = cand
-                break
+        stage_base = pick_local_posix_dir()
         staged = {}
         for idx, path in enumerate(outputs):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,45 +251,88 @@ def merge_trials(core_paths, extended_paths, out_core, out_all, expected_seeds, 
             "b0_by_seed": b0_provenance,
         }
         staged[provenance_path].write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        for path, local_src in staged.items():
-            if path.exists() and path.is_symlink():
-                raise ValueError(f"Refusing symlink merge output: {path}")
-            dst_tmp = path.parent / f".{path.name}.d2tmp.{os.getpid()}.{time.time_ns()}"
-            h = hashlib.sha256()
-            total = 0
+        def _verified_file(p: Path, sz: int, dg: str) -> bool:
             try:
-                with local_src.open("rb") as fsrc, dst_tmp.open("wb") as fdst:
-                    while True:
-                        buf = fsrc.read(16 * 1024 * 1024)
-                        if not buf:
-                            break
-                        fdst.write(buf)
-                        h.update(buf)
-                        total += len(buf)
-                    fdst.flush()
-                    try:
-                        os.fsync(fdst.fileno())
-                    except OSError as exc:
-                        if exc.errno not in IGN:
-                            raise
-                exp_sha = h.hexdigest()
+                if not p.is_symlink() and p.is_file() and p.stat().st_size == sz:
+                    with p.open("rb") as fchk:
+                        return hashlib.file_digest(fchk, "sha256").hexdigest() == dg
+            except OSError:
+                pass
+            return False
+
+        def _stream_copy(src_p: Path, dst_p: Path, fmode: int) -> tuple[int, str]:
+            digest = hashlib.sha256()
+            written = 0
+            with src_p.open("rb") as fi, dst_p.open("wb") as fo:
+                exp_len = os.fstat(fi.fileno()).st_size
+                while chunk := fi.read(16 * 1024 * 1024):
+                    fo.write(chunk)
+                    digest.update(chunk)
+                    written += len(chunk)
+                if written != exp_len:
+                    raise RuntimeError(f"Short read while copying {src_p} ({written} != {exp_len})")
+                fo.flush()
+                try:
+                    os.fsync(fo.fileno())
+                except OSError as exc:
+                    if exc.errno not in IGN:
+                        raise
+            os.chmod(dst_p, fmode)
+            return written, digest.hexdigest()
+
+        for path, local_src in staged.items():
+            if path.is_symlink():
+                raise ValueError(f"Refusing symlink merge output: {path}")
+            existed = path.is_file()
+            prior_mode = stat.S_IMODE(path.lstat().st_mode) if existed else 0o644
+            bak = (path.parent / f".{path.name}.d2bak.{os.getpid()}.{time.time_ns()}") if existed else None
+            dst_tmp = path.parent / f".{path.name}.d2tmp.{os.getpid()}.{time.time_ns()}"
+            retain_backup = False
+            try:
+                if existed and bak is not None:
+                    bak_sz, bak_sha = _stream_copy(path, bak, prior_mode)
+                    if not _verified_file(bak, bak_sz, bak_sha):
+                        raise RuntimeError(f"Backup verification failed before merge install: {bak}")
+                else:
+                    bak_sz, bak_sha = 0, ""
+                total, exp_sha = _stream_copy(local_src, dst_tmp, prior_mode)
                 for a in range(6):
-                    if dst_tmp.is_file() and dst_tmp.stat().st_size == total:
+                    if _verified_file(dst_tmp, total, exp_sha):
                         break
                     time.sleep(0.25 * (a + 1))
                 else:
                     raise RuntimeError(f"Staged merge output size mismatch: {dst_tmp}")
+                retain_backup = bak is not None
                 os.replace(dst_tmp, path)
                 for a in range(6):
-                    if path.is_file() and path.stat().st_size == total:
-                        with path.open("rb") as fchk:
-                            if hashlib.file_digest(fchk, "sha256").hexdigest() == exp_sha:
-                                break
+                    if _verified_file(path, total, exp_sha):
+                        retain_backup = False
+                        break
                     time.sleep(0.25 * (a + 1))
                 else:
+                    rec_err = None
+                    try:
+                        if existed and bak is not None:
+                            os.replace(bak, path)
+                            if not _verified_file(path, bak_sz, bak_sha):
+                                rec_err = "restored file failed verification"
+                        elif not existed:
+                            path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        rec_err = str(exc)
+                    if rec_err:
+                        raise RuntimeError(f"Published merge output verification failed: {path} (recovery error: {rec_err})")
                     raise RuntimeError(f"Published merge output verification failed: {path}")
             finally:
-                dst_tmp.unlink(missing_ok=True)
+                try:
+                    dst_tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                if bak is not None and not retain_backup:
+                    try:
+                        bak.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
 
 def _self_test():
@@ -330,7 +425,7 @@ def main():
     try:
         merge_trials(args.core_trials, args.extended_trials, args.out_core_jsonl, args.out_all_jsonl,
                      args.expected_seeds, canaries, expected_pool=args.expected_pool, expected_scale=args.expected_scale)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
 
 

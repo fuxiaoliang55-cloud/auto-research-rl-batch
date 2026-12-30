@@ -33,13 +33,13 @@ def _mount_fstype(target_path: Path) -> str:
     best_mp = ""
     best_fs = ""
     try:
-        with open("/proc/mounts", "r", encoding="utf-8", errors="ignore") as fh:
+        with open(os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts"), encoding="utf-8", errors="ignore") as fh:
             for line in fh:
                 parts = line.split()
                 if len(parts) < 3:
                     continue
                 mp = parts[1].replace("\\040", " ")
-                fs = parts[2]
+                fs = parts[2].lower()
                 if resolved == mp or resolved.startswith(mp.rstrip("/") + "/") or mp == "/":
                     if len(mp) >= len(best_mp):
                         best_mp = mp
@@ -349,15 +349,11 @@ def _build_strong_clients(config: dict[str, Any]) -> tuple[LocalStrongLLMClient 
     return judge_client, user_client
 
 
-def _validate_rollback_rows(raw_text: str) -> list[dict[str, Any]]:
-    rows = [json.loads(line) for line in raw_text.splitlines() if line.strip()]
-    if len(rows) != 120:
-        raise ValueError(
-            f"Each generation requires exactly 120 returned sessions (got {len(rows)}, bytes={len(raw_text.encode('utf-8'))})"
-        )
+def _validate_rollback_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for row in rows:
         if (
-            set(row) != OBSERVED_KEYS
+            not isinstance(row, dict)
+            or set(row) != OBSERVED_KEYS
             or type(row["user_abandoned"]) is not bool
             or type(row["post_session_thumbs_down"]) is not bool
             or type(row["tool_error_count"]) is not int
@@ -369,8 +365,9 @@ def _validate_rollback_rows(raw_text: str) -> list[dict[str, Any]]:
             raise ValueError("Unexpected field in observable rollback")
         for turn in row["transcript"]:
             if (
-                set(turn) != {"role", "content"}
-                or turn["role"] not in {"user", "assistant", "tool"}
+                not isinstance(turn, dict)
+                or set(turn) != {"role", "content"}
+                or turn["role"] not in ("user", "assistant", "tool")
                 or not isinstance(turn["content"], str)
                 or (turn["role"] == "tool" and turn["content"] not in {"tool_ok", "tool_error"})
             ):
@@ -391,26 +388,24 @@ def read_rollback(spool: Path, generation: int, timeout: int) -> list[dict[str, 
         raise ValueError("Rollback files cannot be symlinks")
     if not path.is_file():
         raise TimeoutError(f"No observable rollback published at {path}")
-    is_fuse = _mount_fstype(path).startswith("fuse")
+    is_fuse = "fuse" in _mount_fstype(path)
     settle_budget = 45.0 if is_fuse else (0.0 if timeout <= 2 else 2.0)
     settle_deadline = min(deadline, time.monotonic() + settle_budget)
     while True:
         if path.is_symlink():
             raise ValueError("Rollback files cannot be symlinks")
         try:
-            return _validate_rollback_rows(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            msg = str(exc)
-            if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) and (
-                "Rollback files cannot be symlinks" in msg
-                or "Unexpected field" in msg
-                or "Expected exactly 98" in msg
-            ):
-                raise
+            raw_text = path.read_text(encoding="utf-8")
+            rows = [json.loads(line) for line in raw_text.splitlines() if line.strip()]
+            if len(rows) != 120:
+                raise ValueError(f"Each generation requires exactly 120 returned sessions (got {len(rows)})")
+            break
+        except (OSError, ValueError):
             now = time.monotonic()
             if now >= settle_deadline:
                 raise
             time.sleep(min(0.5, max(0.05, settle_deadline - now)))
+    return _validate_rollback_rows(rows)
 
 
 def publish(directory: Path, filename: str, value: Any) -> None:

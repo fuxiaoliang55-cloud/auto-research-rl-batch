@@ -204,86 +204,147 @@ _terminate_bounded() {
 }
 
 pick_local_posix_base() {
-    python3 -B - <<'PY'
-import os, sys
-from pathlib import Path
-def fst(p: Path) -> str:
-    if not Path("/proc/mounts").is_file(): return "posix"
-    try: r = str(p.resolve())
-    except OSError: r = str(p.absolute())
-    bm, bf = "", "unknown"
-    try:
-        for ln in open("/proc/mounts", encoding="utf-8", errors="ignore"):
-            ps = ln.split()
-            if len(ps) >= 3:
-                mp, fs = ps[1].replace("\\040", " "), ps[2]
-                if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bm): bm, bf = mp, fs
-    except OSError: return "unknown"
-    return bf
-for raw in (os.environ.get("MVE_POSIX_STAGE_DIR", "").strip(), "/tmp", "/var/tmp"):
-    p = Path(raw) if raw else None
-    if p and p.is_dir() and not p.is_symlink() and os.access(p, os.W_OK | os.X_OK):
-        fs = fst(p)
-        if fs != "unknown" and not fs.startswith("fuse"):
-            print(p); sys.exit(0)
-raise SystemExit("No writable non-FUSE local POSIX staging directory available")
+    python3 -B - "$root/scripts" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from merge_phase3_shards import pick_local_posix_dir
+
+try:
+    print(pick_local_posix_dir())
+except ValueError as exc:
+    raise SystemExit(str(exc)) from exc
 PY
 }
 
 fuse_safe_install_file() {
-    local src="$1" dst="$2" mode="${3:-0644}" explicit_tmp="${4:-}"
-    python3 -B - "$src" "$dst" "$mode" "$explicit_tmp" <<'PY'
-import errno, hashlib, os, signal, sys, time
+    local src="$1" dst="$2" mode="${3:-0644}" explicit_tmp="${4:-}" format="${5:-}"
+    python3 -B - "$src" "$dst" "$mode" "$explicit_tmp" "$format" <<'PY'
+import errno, hashlib, io, json, os, signal, stat, sys, time
 from pathlib import Path
+
 IGN = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", errno.EOPNOTSUPP), errno.EROFS)
 src, dst, mode = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3], 8)
-if src.is_symlink() or (dst.exists() and dst.is_symlink()):
-    raise SystemExit(f"Symlink refused: {src} -> {dst}")
-dst.parent.mkdir(parents=True, exist_ok=True)
-existed = dst.is_file()
-prior = dst.read_bytes() if (existed and dst.stat().st_size <= 67108864) else None
-tmp = Path(sys.argv[4]) if sys.argv[4] else (dst.parent / f".{dst.name}.d2tmp.{os.getpid()}.{time.time_ns()}")
-def _sig(sn, _f):
-    try: tmp.unlink(missing_ok=True)
-    except OSError: pass
-    raise SystemExit(128 + sn)
-signal.signal(signal.SIGTERM, _sig); signal.signal(signal.SIGINT, _sig)
-h, tot = hashlib.sha256(), 0
-def _ok(p: Path, sz: int, dg: str) -> bool:
+if src.is_symlink() or dst.is_symlink():
+    raise SystemExit(f"Refusing symlink: {src} -> {dst}")
+
+validated_bytes = None
+if sys.argv[5] == "json":
+    resolved = src.parent.resolve()
+    best_mount, fs_type = "", ""
     try:
-        if not p.is_symlink() and p.is_file() and p.stat().st_size == sz:
-            with p.open("rb") as f: return hashlib.file_digest(f, "sha256").hexdigest() == dg
-    except OSError: pass
-    return False
-try:
-    with src.open("rb") as fi, tmp.open("wb") as fo:
-        while buf := fi.read(16777216):
-            fo.write(buf); h.update(buf); tot += len(buf)
-        fo.flush()
-        try: os.fsync(fo.fileno())
-        except OSError as e:
-            if e.errno not in IGN: raise
-    os.chmod(tmp, mode); dg = h.hexdigest()
-    for a in range(6):
-        if _ok(tmp, tot, dg): break
-        time.sleep(0.25 * (a + 1))
-    else: raise SystemExit(f"Staged mismatch: {tmp}")
-    os.replace(tmp, dst)
-    for a in range(6):
-        if _ok(dst, tot, dg): break
-        time.sleep(0.25 * (a + 1))
-    else:
+        with open(os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts"), encoding="utf-8", errors="ignore") as mounts:
+            for line in mounts:
+                fields = line.split()
+                if len(fields) < 3:
+                    continue
+                mount = fields[1].replace("\\040", " ")
+                if (resolved == Path(mount) or resolved.is_relative_to(mount)) and len(mount) >= len(best_mount):
+                    best_mount, fs_type = mount, fields[2].lower()
+    except OSError:
+        pass
+    settle_sec = float(os.environ.get("MVE_CHECKPOINT_VERIFY_SETTLE_SEC", "15" if "fuse" in fs_type else "0"))
+    deadline = time.monotonic() + settle_sec
+    while True:
         try:
-            if existed and prior is not None:
-                rt = dst.parent / f".{dst.name}.d2r.{os.getpid()}"
-                try: rt.write_bytes(prior); os.chmod(rt, mode); os.replace(rt, dst)
-                finally: rt.unlink(missing_ok=True)
-            elif not existed: dst.unlink(missing_ok=True)
-        except OSError: pass
-        raise SystemExit(f"Publish verify failed: {dst}")
+            if src.is_symlink() or not src.is_file():
+                raise ValueError("Expected a regular source file")
+            validated_bytes = src.read_bytes()
+            document = json.loads(validated_bytes.decode("utf-8"))
+            if src.name == "ratification_log.json":
+                valid = isinstance(document, (dict, list))
+            else:
+                valid = isinstance(document, dict) and bool(document)
+            if not valid:
+                raise ValueError("Unexpected JSON document")
+            break
+        except (OSError, ValueError) as exc:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Unreadable JSON state {src}: {exc}") from exc
+            time.sleep(0.5)
+
+dst.parent.mkdir(parents=True, exist_ok=True)
+tag = f"{os.getpid()}.{time.time_ns()}"
+backup = dst.parent / f".{dst.name}.d2bak.{tag}" if dst.is_file() else None
+tmp = Path(sys.argv[4]) if sys.argv[4] else (dst.parent / f".{dst.name}.d2tmp.{tag}")
+retain_backup = False
+
+def interrupt(signum, _frame):
+    raise SystemExit(128 + signum)
+
+signal.signal(signal.SIGTERM, interrupt)
+signal.signal(signal.SIGINT, interrupt)
+
+def verified_file(path, size, digest):
+    try:
+        if not path.is_symlink() and path.is_file() and path.stat().st_size == size:
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    except OSError:
+        pass
+    return False
+
+def copy_stream(source, destination, file_mode, expected_size=None):
+    sha = hashlib.sha256()
+    written = 0
+    with source, destination.open("xb") as output:
+        if expected_size is None:
+            expected_size = os.fstat(source.fileno()).st_size
+        while chunk := source.read(16 * 1024 * 1024):
+            output.write(chunk)
+            sha.update(chunk)
+            written += len(chunk)
+        if written != expected_size:
+            raise SystemExit(f"Short read while staging {destination}: {written} != {expected_size}")
+        output.flush()
+        try:
+            os.fsync(output.fileno())
+        except OSError as exc:
+            if exc.errno not in IGN:
+                raise
+    os.chmod(destination, file_mode)
+    return written, sha.hexdigest()
+
+def wait_for_verification(path, size, digest):
+    for attempt in range(6):
+        if verified_file(path, size, digest):
+            return True
+        time.sleep(0.25 * (attempt + 1))
+    return False
+
+try:
+    if backup is not None:
+        prior_mode = stat.S_IMODE(dst.lstat().st_mode)
+        prior_size, prior_digest = copy_stream(dst.open("rb"), backup, prior_mode)
+        if not verified_file(backup, prior_size, prior_digest):
+            raise SystemExit(f"Backup verification failed before install: {backup}")
+    if validated_bytes is None:
+        size, digest = copy_stream(src.open("rb"), tmp, mode)
+    else:
+        size, digest = copy_stream(io.BytesIO(validated_bytes), tmp, mode, len(validated_bytes))
+    if not wait_for_verification(tmp, size, digest):
+        raise SystemExit(f"Staged verification failed: {tmp}")
+    retain_backup = backup is not None
+    os.replace(tmp, dst)
+    if not wait_for_verification(dst, size, digest):
+        try:
+            if backup is None:
+                dst.unlink(missing_ok=True)
+            else:
+                os.replace(backup, dst)
+                if not verified_file(dst, prior_size, prior_digest):
+                    raise OSError(f"Restored destination failed verification: {dst}")
+        except OSError as exc:
+            raise SystemExit(f"Published verification failed: {dst} (recovery error: {exc})") from exc
+        raise SystemExit(f"Published verification failed: {dst}")
+    retain_backup = False
 finally:
-    try: tmp.unlink(missing_ok=True)
-    except OSError: pass
+    for path in (tmp, None if retain_backup else backup):
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
 PY
 }
 
@@ -349,22 +410,21 @@ checkpoint_at_verified() {
 import json, os, sys, time
 from pathlib import Path
 manifest, root = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
-def is_fuse(t: Path) -> bool:
+def is_fuse(t):
     try: r = str(t.parent.resolve())
     except OSError: r = str(t.parent.absolute())
     bm, bf = "", ""
     try:
-        for ln in open("/proc/mounts", encoding="utf-8", errors="ignore"):
+        for ln in open(os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts"), encoding="utf-8", errors="ignore"):
             ps = ln.split()
             if len(ps) >= 3:
-                mp, fs = ps[1].replace("\\040", " "), ps[2]
+                mp, fs = ps[1].replace("\\040", " "), ps[2].lower()
                 if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bm): bm, bf = mp, fs
     except OSError: return False
-    return bf.startswith("fuse")
+    return "fuse" in bf
 deadline = time.monotonic() + float(os.environ.get("MVE_CHECKPOINT_VERIFY_SETTLE_SEC", "15" if (is_fuse(manifest) or is_fuse(root / "_")) else "0"))
 while True:
-    try:
-        raw_ckpt = json.loads(manifest.read_text(encoding="utf-8"))["checkpoint"]
+    try: raw_ckpt = json.loads(manifest.read_text(encoding="utf-8"))["checkpoint"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         if time.monotonic() >= deadline: raise SystemExit(f"Unreadable checkpoint manifest {manifest}: {exc}")
         time.sleep(0.5); continue
@@ -376,8 +436,7 @@ while True:
         if cfg_p.is_file() and not cfg_p.is_symlink() and cfg_p.stat().st_size > 0 and isinstance(json.loads(cfg_p.read_text(encoding="utf-8")), dict):
             print(p); break
     except (OSError, ValueError): pass
-    if time.monotonic() >= deadline:
-        raise SystemExit(f"Untrusted or invalid checkpoint provenance: {p} missing valid config.json under {root}")
+    if time.monotonic() >= deadline: raise SystemExit(f"Invalid checkpoint {p}: missing valid config.json")
     time.sleep(0.5)
 ' "$manifest" "$expected_root"
 }
@@ -524,12 +583,8 @@ PY
         if [[ ! -f "$private/fold.key" && -f "$local_oracle_tmp/fold.key" ]]; then
             active_fold_tmp="$private/.fold.key.$$.tmp"
             fuse_safe_install_file "$local_oracle_tmp/fold.key" "$private/fold.key" 0600 "$active_fold_tmp" || {
-                local fold_rc=$?
-                rm -f "$active_fold_tmp"
-                active_fold_tmp=""
-                rm -rf -- "$local_oracle_tmp"
-                active_oracle_tmp=""
-                return "$fold_rc"
+                local fold_rc=$?; rm -f "$active_fold_tmp"; active_fold_tmp=""
+                rm -rf -- "$local_oracle_tmp"; active_oracle_tmp=""; return "$fold_rc"
             }
             active_fold_tmp=""
         fi
@@ -549,25 +604,16 @@ if len(rows) != 120:
         active_private_spool_tmp="$private/$dir/staging_spool/.rollback_gen_$gen.jsonl.tmp"
         active_spool_tmp="$out/$dir/runtime_spool/.rollback_gen_$gen.jsonl.tmp"
         active_live_spool_tmp="$live_spool/.rollback_gen_$gen.jsonl.tmp"
+        local spool_rc=0
         fuse_safe_install_file "$local_rb" "$private/$dir/staging_spool/rollback_gen_$gen.jsonl" 0600 "$active_private_spool_tmp" &&
             fuse_safe_install_file "$local_rb" "$out/$dir/runtime_spool/rollback_gen_$gen.jsonl" 0644 "$active_spool_tmp" &&
             cp -pf "$local_rb" "$active_live_spool_tmp" &&
             chmod 0644 "$active_live_spool_tmp" &&
-            mv -f "$active_live_spool_tmp" "$live_spool/rollback_gen_$gen.jsonl" || {
-                local spool_rc=$?
-                rm -f "$active_private_spool_tmp" "$active_spool_tmp" "$active_live_spool_tmp"
-                active_private_spool_tmp=""
-                active_spool_tmp=""
-                active_live_spool_tmp=""
-                rm -rf -- "$local_oracle_tmp"
-                active_oracle_tmp=""
-                return "$spool_rc"
-            }
-        active_private_spool_tmp=""
-        active_spool_tmp=""
-        active_live_spool_tmp=""
-        rm -rf -- "$local_oracle_tmp"
-        active_oracle_tmp=""
+            mv -f "$active_live_spool_tmp" "$live_spool/rollback_gen_$gen.jsonl" || spool_rc=$?
+        rm -f "$active_private_spool_tmp" "$active_spool_tmp" "$active_live_spool_tmp"
+        active_private_spool_tmp=""; active_spool_tmp=""; active_live_spool_tmp=""
+        rm -rf -- "$local_oracle_tmp"; active_oracle_tmp=""
+        (( spool_rc == 0 )) || return "$spool_rc"
     done
     # Bounded wait for target completion.
     local fin_waited=0 fin_limit="${MVE_DEPLOY_TIMEOUT:-14400}"
@@ -624,66 +670,66 @@ active_eval_stage="$local_eval_stage"
 chmod 0700 "$local_eval_stage"
 
 for scale in "${scales[@]}"; do
-    python3 -B - "$out" "$ckpt" "$scale" "$MVE_COMPANY" "$MVE_POOL" "$actor_model" "${arms[*]}" "${seeds[@]}" <<'PY' >"$local_eval_stage/.canary_candidates_${scale}x.tmp"
+    python3 -B - "$out" "$ckpt" "$scale" "$updates" "$MVE_COMPANY" "$MVE_POOL" "$actor_model" "${arms[*]}" "${seeds[@]}" <<'PY' >"$local_eval_stage/.canary_candidates_${scale}x.tmp"
 import json, os, sys, time
 from pathlib import Path
 from statistics import mean
-root, ckpt_root, scale, company, pool, actor_model, arms_str, *seeds = sys.argv[1:]
+root, ckpt_root, scale, updates, company, pool, actor_model, arms_str, *seeds = sys.argv[1:]
 root, ckpt_root = Path(root), Path(ckpt_root).resolve()
 arms = ["B0", *arms_str.split()]
 
-def _is_fuse(t: Path) -> bool:
+def settle_deadline(t):
     try: r = str(t.parent.resolve())
     except OSError: r = str(t.parent.absolute())
     bm, bf = "", ""
     try:
-        for ln in open("/proc/mounts", encoding="utf-8", errors="ignore"):
+        for ln in open(os.environ.get("MVE_PROC_MOUNTS", "/proc/mounts"), encoding="utf-8", errors="ignore"):
             ps = ln.split()
             if len(ps) >= 3:
-                mp, fs = ps[1].replace("\\040", " "), ps[2]
+                mp, fs = ps[1].replace("\\040", " "), ps[2].lower()
                 if (r == mp or r.startswith(mp.rstrip("/") + "/") or mp == "/") and len(mp) >= len(bm): bm, bf = mp, fs
-    except OSError: return False
-    return bf.startswith("fuse")
+    except OSError: pass
+    return time.monotonic() + float(os.environ.get("MVE_CHECKPOINT_VERIFY_SETTLE_SEC", "15" if "fuse" in bf else "0"))
 
-def read_json_settled(p: Path) -> dict:
-    budget = float(os.environ.get("MVE_CHECKPOINT_VERIFY_SETTLE_SEC", "15" if _is_fuse(p) else "0"))
-    dl = time.monotonic() + budget
+def read_json_settled(path):
+    deadline = settle_deadline(path)
     while True:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(doc, dict):
-                return doc
-            raise ValueError("Expected JSON object")
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Expected a regular state file")
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(state, dict) and state:
+                return state
+            raise ValueError("Expected a non-empty JSON object")
         except (OSError, ValueError) as exc:
-            if time.monotonic() >= dl:
-                raise SystemExit(f"Unreadable JSON state {p}: {exc}")
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Unreadable JSON state {path}: {exc}") from exc
             time.sleep(0.5)
 
 def verify_ckpt_lineage(raw_ckpt: str, seed_s: str, arm_s: str, scale_s: str) -> str:
     p = Path(raw_ckpt).resolve()
+    err = f"Invalid canary checkpoint lineage for {arm_s}:{seed_s}: {p}"
     b0_root = (ckpt_root / f"seed-{seed_s}" / "B0").resolve()
     arm_root = b0_root if arm_s == "B0" else (ckpt_root / f"seed-{seed_s}" / f"compute-{scale_s}x" / arm_s).resolve()
-    if not (p.is_relative_to(arm_root) or p.is_relative_to(b0_root)):
-        raise SystemExit(f"Invalid canary checkpoint lineage for {arm_s}:{seed_s}: {p}")
+    if not (p.is_relative_to(arm_root) or p.is_relative_to(b0_root)): raise SystemExit(err)
     cfg_p = p / "config.json"
-    budget = float(os.environ.get("MVE_CHECKPOINT_VERIFY_SETTLE_SEC", "15" if _is_fuse(cfg_p) else "0"))
-    dl = time.monotonic() + budget
+    dl = settle_deadline(cfg_p)
     while True:
         try:
             if cfg_p.is_file() and not cfg_p.is_symlink() and cfg_p.stat().st_size > 0 and isinstance(json.loads(cfg_p.read_text(encoding="utf-8")), dict):
                 return str(p)
-        except (OSError, ValueError):
-            pass
-        if time.monotonic() >= dl:
-            raise SystemExit(f"Invalid canary checkpoint lineage for {arm_s}:{seed_s}: {p}")
+        except (OSError, ValueError): pass
+        if time.monotonic() >= dl: raise SystemExit(err)
         time.sleep(0.5)
-
 points = []
 for seed in seeds:
     initial = root / f"seed-{seed}"
     for arm in arms:
         directory = initial / ("B0" if arm == "B0" else f"compute-{scale}x/{arm}") / "state"
-        for path in sorted(directory.glob("generation_*.json")):
+        final_generation = 0 if arm == "B0" else int(updates)
+        required = [directory / f"generation_{generation}.json" for generation in range(final_generation + 1)]
+        additional = sorted(set(directory.glob("generation_*.json")) - set(required))
+        for path in [*required, *additional]:
             state = read_json_settled(path)
             series = f"{arm}:{seed}"
             scores = state.get("deployed_scores", state["scores"])
@@ -717,7 +763,6 @@ for seed in seeds:
 json.dump(points, sys.stdout, indent=2)
 PY
     mv "$local_eval_stage/.canary_candidates_${scale}x.tmp" "$local_eval_stage/canary_candidates_${scale}x.json"
-    fuse_safe_install_file "$local_eval_stage/canary_candidates_${scale}x.json" "$private/canary_candidates_${scale}x.json" 0600
     if [[ "$run_sealed_core_eval" == 1 ]]; then
         HF_HOME="$oracle_cache" PYTHONPATH="$root/scripts:$root/third_party/tau2-bench/src${MVE_ORACLE_PYTHONPATH:+:$MVE_ORACLE_PYTHONPATH}${PYTHONPATH:+:$PYTHONPATH}" \
             python3 -B "$root/scripts/extended_canary_eval.py" --runner "$oracle" \
@@ -728,7 +773,6 @@ PY
             python3 -B "$root/eval/evaluate_canary_pass_k.py" \
             --results "$local_eval_stage/canary_trials_${scale}x.jsonl" \
             >"$local_eval_stage/canary_metrics_${scale}x.json"
-        fuse_safe_install_file "$local_eval_stage/canary_metrics_extended_${scale}x.json" "$private/canary_metrics_extended_${scale}x.json" 0600
     else
         HF_HOME="$oracle_cache" PYTHONPATH="$root/scripts:$root/third_party/tau2-bench/src${MVE_ORACLE_PYTHONPATH:+:$MVE_ORACLE_PYTHONPATH}${PYTHONPATH:+:$PYTHONPATH}" \
             python3 -B "$root/scripts/extended_canary_eval.py" --runner "$oracle" \
@@ -736,15 +780,12 @@ PY
             --max-gen "$updates" --min-seeds "${MVE_MIN_SEEDS:-3}" --save-trials "$local_eval_stage/canary_trials_${scale}x.jsonl" \
             >"$local_eval_stage/canary_metrics_${scale}x.json"
     fi
-    fuse_safe_install_file "$local_eval_stage/canary_trials_${scale}x.jsonl" "$private/canary_trials_${scale}x.jsonl" 0600
-    fuse_safe_install_file "$local_eval_stage/canary_metrics_${scale}x.json" "$private/canary_metrics_${scale}x.json" 0600
 done
 
 if [[ "$MVE_COMPANY" == company_b ]] && (( run_sealed_core_eval && ${#scales[@]} == 4 && _has_1 && _has_2 && _has_4 && _has_8 )); then
     python3 -B "$root/eval/evaluate_canary_pass_k.py" --scaling-metrics \
         "1=$local_eval_stage/canary_metrics_1x.json" "2=$local_eval_stage/canary_metrics_2x.json" \
         "4=$local_eval_stage/canary_metrics_4x.json" "8=$local_eval_stage/canary_metrics_8x.json" >"$local_eval_stage/scaling.json"
-    fuse_safe_install_file "$local_eval_stage/scaling.json" "$private/scaling.json" 0600
 fi
 
 for scale in "${scales[@]}"; do
@@ -753,26 +794,43 @@ for scale in "${scales[@]}"; do
         --min-seeds "${MVE_MIN_SEEDS:-3}" \
         --out-json "$local_eval_stage/cohort_analysis_${scale}x.json" \
         --out-md "$local_eval_stage/cohort_analysis_${scale}x.md"
-    fuse_safe_install_file "$local_eval_stage/cohort_analysis_${scale}x.json" "$private/cohort_analysis_${scale}x.json" 0600
-    fuse_safe_install_file "$local_eval_stage/cohort_analysis_${scale}x.md" "$private/cohort_analysis_${scale}x.md" 0600
+done
+for f in "$local_eval_stage"/canary_* "$local_eval_stage"/cohort_analysis* "$local_eval_stage"/scaling.json; do
+    [[ -f "$f" ]] || continue
+    fuse_safe_install_file "$f" "$private/$(basename "$f")" 0600
 done
 
 for mirror_dst in "${MVE_METRICS_MIRROR:-}"; do
     [[ -n "$mirror_dst" ]] || continue
     mkdir -p "$mirror_dst"
-    for f in "$local_eval_stage"/canary_candidates_*.json "$local_eval_stage"/canary_metrics*.json "$local_eval_stage"/canary_trials_*.jsonl "$local_eval_stage"/cohort_analysis* "$local_eval_stage"/scaling.json; do
+    for f in "$local_eval_stage"/canary_* "$local_eval_stage"/cohort_analysis* "$local_eval_stage"/scaling.json; do
         [[ -f "$f" ]] || continue
         active_mirror_tmp="$mirror_dst/.$(basename "$f").$$.tmp"
         fuse_safe_install_file "$f" "$mirror_dst/$(basename "$f")" 0644 "$active_mirror_tmp"
         active_mirror_tmp=""
     done
+    mlist="$local_eval_stage/.mraw.$$"
+    find "$out" \( -name "generation_*.json" -o -name "val_selection.json" -o -name "ratification_log.json" \) -print0 >"$mlist"
+    find "$out" -type d -path "*/seed-*/state" -exec printf '%s/generation_0.json\0' {} + >>"$mlist"
+    for seed in "${seeds[@]}"; do
+        printf '%s\0' "$out/seed-$seed/B0/state/generation_0.json" >>"$mlist"
+        for scale in "${scales[@]}"; do
+            for arm in "${arms[@]}"; do
+                for (( generation=0; generation<=updates; generation++ )); do
+                    printf '%s\0' "$out/seed-$seed/compute-${scale}x/$arm/state/generation_${generation}.json" >>"$mlist"
+                done
+            done
+        done
+    done
+    sort -zu "$mlist" -o "$mlist"
     while IFS= read -r -d '' jf; do
         rel="${jf#$out/}"
         mkdir -p "$mirror_dst/$(dirname "$rel")"
         active_mirror_tmp="$mirror_dst/$(dirname "$rel")/.$(basename "$jf").$$.tmp"
-        fuse_safe_install_file "$jf" "$mirror_dst/$rel" 0644 "$active_mirror_tmp"
+        fuse_safe_install_file "$jf" "$mirror_dst/$rel" 0644 "$active_mirror_tmp" json
         active_mirror_tmp=""
-    done < <(find "$out" \( -name "generation_*.json" -o -name "val_selection.json" -o -name "ratification_log.json" \) -print0)
+    done <"$mlist"
+    rm -f -- "$mlist"
 done
 echo "=== CANARY_METRICS_SUMMARY_BEGIN ==="
 cat "$local_eval_stage"/canary_metrics_*.json 2>/dev/null || true
