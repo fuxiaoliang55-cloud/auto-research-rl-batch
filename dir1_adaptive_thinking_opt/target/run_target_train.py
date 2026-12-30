@@ -583,9 +583,21 @@ def trainer_command(config, args):
         "+ray_kwargs.ray_init.runtime_env.worker_process_setup_hook=mve_ray_hook.setup_worker_hook",
         f"+ray_kwargs.ray_init.runtime_env.env_vars.MVE_TRAIN_SETTINGS={json.dumps(json.dumps(config))}",
         f"+ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH={json.dumps(os.pathsep.join(py_paths))}",
+        '+ray_kwargs.ray_init.runtime_env.env_vars.MALLOC_TRIM_THRESHOLD_="65536"',
+        '+ray_kwargs.ray_init.runtime_env.env_vars.MALLOC_ARENA_MAX="2"',
         f"algorithm.adv_estimator={'grpo' if arm == 'B0' else 'mve_group'}",
         f"algorithm.norm_adv_by_std_in_grpo={str(bool(config.get('norm_adv_by_std_in_grpo', True))).lower()}",
     ]
+    if bool(config.get("use_kl_loss", False)):
+        # On 1x8 128GiB-RAM nodes (8x80GB GPU VRAM, ~34GiB free VRAM/GPU), loading ref in default fp32 (32.8GiB)
+        # plus 8-rank simultaneous TorchInductor C++ compilation in Step-1 compute_ref_log_prob exceeds 128GiB host RAM.
+        # Native bfloat16 ref load (matching checkpoint dtype) + GPU-resident FSDP shards + eager ref forward saves >30GiB host RAM.
+        cmd.extend([
+            _hydra_override(ref_cfg, "actor_rollout_ref.ref.fsdp_config.model_dtype", "bfloat16"),
+            _hydra_override(ref_cfg, "actor_rollout_ref.ref.fsdp_config.param_offload", "False"),
+            _hydra_override(ref_cfg, "actor_rollout_ref.ref.use_torch_compile", "False"),
+            _hydra_override(ref_cfg, "actor_rollout_ref.ref.fsdp_config.use_torch_compile", "False"),
+        ])
     if os.environ.get("MVE_RAY_RUNTIME_RECEIPT"):
         cmd.append(
             f"+ray_kwargs.ray_init.runtime_env.env_vars.MVE_RAY_RUNTIME_RECEIPT={json.dumps(os.environ['MVE_RAY_RUNTIME_RECEIPT'])}"
@@ -686,6 +698,8 @@ def main():
         OMP_NUM_THREADS="1",
         MKL_NUM_THREADS="1",
         OPENBLAS_NUM_THREADS="1",
+        MALLOC_TRIM_THRESHOLD_="65536",
+        MALLOC_ARENA_MAX="2",
         TENSORBOARD_DIR=os.environ.get("TENSORBOARD_DIR", str(args.checkpoints.resolve() / "tensorboard")),
     )
     verl_dir = resolve_verl_dir()
