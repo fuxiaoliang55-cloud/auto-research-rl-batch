@@ -1,0 +1,27 @@
+# Strong zero-probe primal-dual baseline: LACONIC (arXiv:2602.14468, Debugger001/LACONIC-LLM)
+# Capped excess hinge + cap_hit penalty, group mean & std (eps=1e-6), dual ceiling B/(L_max-B).
+arm: B5_LACONIC
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+steps: 200
+save_freq: 25
+learning_rate: 0.000001
+temperature: 1.0
+clip_ratio_low: 0.2
+clip_ratio_high: 0.2
+loss_agg_mode: token-mean
+use_kl_loss: false
+kl_loss_coef: 0.0
+entropy_coeff: 0.0
+penalty_cap: 0.4
+cap_hit_penalty: 0.1
+dual:
+  budget: null
+  kp: 0.01
+  ki: 0.0
+  kd: 0.0
+  value: 0.0
+  lambda_min: 0.0
+  lambda_max: null

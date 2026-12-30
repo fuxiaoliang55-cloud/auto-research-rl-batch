@@ -1,0 +1,42 @@
+{
+  "payload": {
+    "seed": 20261224,
+    "filter": [
+      "normalized_exact",
+      "short_substring",
+      "8gram"
+    ],
+    "counts": {
+      "benchmark": 600,
+      "development": 256,
+      "training": 4096
+    },
+    "filter_counts": {
+      "source_rows": 56699,
+      "8gram": 25287,
+      "short_substring": 17039,
+      "normalized_exact": 1
+    },
+    "dev_strata": "six normalized prompt-length quantiles",
+    "source_files": {
+      "gsm8k_easy": "faecdb203a34581b65202e209db041e2decf7ea6ed201d2ef1908b81dc145f2c",
+      "trivial": "14a4fa04b8ba21e5012da400cd4773acd89453e9b9b6d363d193ac34c2b6fc50",
+      "math500_level_1_2": "d63b23874c57ebddce9734988d7a771c6c7f2c9a3e5a9a41042db544a0de2a5e",
+      "math500_level_3_4": "060d0b832a9852b6577a61a44a850be7f8d7372430f2f2e91ed27d9f13800bae",
+      "math500_level_5": "ba24a1ec628f794475b4f6b6040a5953df66bf919d9e3fbf8d29d1e0443469c8",
+      "aime_2024": "54f686162a8c1b21578b6d56015706cb34ba9b6bfdde2975cad27fbb911d3d41",
+      "aime_2025": "5318be2d6cbe5869d4e6a3e466ab9d8a5a82a8bea06a5c9c3b9e431c3d86159b",
+      "amc12_hard_hmmt": "765050e7cec2b32a6a3dce1df619da2d740aac1172eaed3a35a57f71390580b8"
+    },
+    "training_sources": {
+      "deepscaler_clean_input.jsonl": "dd8d700046b526a3d1da477b1a3773a77f75463c10734598db0ed227b85e4904",
+      "dapo_first_16384.jsonl": "f6e531279bb347cd630cf8cc41ceb3db1cc22f104f87fd0009e2d12fe25dfa2f"
+    },
+    "files": {
+      "benchmark": "cae20112ddc1f8f5f7540d6297fa49e0c3d5a1ebaf15d47ae00f8ba17f2023a6",
+      "development": "10173bd0e57ef5c20b4aaf516de47449cdfb0d356e41c0ac239e482ae01b2ee9",
+      "training": "320a735168d093c20174b0e90c33a31adefadbab98012bf28d7f6f806b07d8cc"
+    }
+  },
+  "signature_ed25519": "v9VNdniC6amuSy8IWk91+u25K5BEiMRgXcf084PB6ws1Pw/DvAj0XQUKzHkhOY3GG3uvz3UOQUCmb9u+HxzyCw=="
+}

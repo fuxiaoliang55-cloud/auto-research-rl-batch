@@ -1,0 +1,7 @@
+arm: B1
+training_steps: 0
+thinking_budgets: [0, 256, 512, 1024, 2048, 4096, 8192]
+answer_tokens: 32
+temperature: 1.0
+budget_hint: "Use at most {budget} thinking tokens. Keep your reasoning concise."
+forced_exit: "</think>\nConsidering the limited time, the final answer is \\boxed{"

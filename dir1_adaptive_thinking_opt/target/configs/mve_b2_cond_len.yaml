@@ -1,0 +1,8 @@
+arm: B2
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+steps: 200
+learning_rate: 0.000001
+alpha: 0.1

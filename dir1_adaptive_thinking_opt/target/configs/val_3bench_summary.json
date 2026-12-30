@@ -1,0 +1,23 @@
+{
+  "total": 256,
+  "V1_easy_efficiency": 134,
+  "V1_breakdown": {
+    "gsm8k": 115,
+    "math500_level1_2": 19
+  },
+  "V2_med_hard_solvable": 46,
+  "V2_breakdown": {
+    "math500_level3_4": 46
+  },
+  "V3_hard_and_unsolvable": 76,
+  "V3_solvable": 16,
+  "V3_unsolvable_total": 60,
+  "val_seed": 20261299,
+  "sha256": "db27493cf49c8b4aef9af55db0ede70cdcbe105958e34ab421af27fa890243fa",
+  "strata_note": "Exact 256 items (134+46+76) from official GSM8K, MATH-500 (human Levels 1-5), and AIME; zero DeepScaleR/calibration reuse; triple-decontaminated vs eval, dev_256, and train_4096.",
+  "decontamination_rules": [
+    "normalized_exact",
+    "short_substring",
+    "8gram"
+  ]
+}

@@ -1,0 +1,20 @@
+# ALP adaptation (arXiv:2506.05256 Eq. 2): r = I_correct - beta * L * max(p_solved, 1/K).
+# Note: arXiv:2506.05256 prints beta=1e-7 (0.0008 at 8K) alongside N=|y| text ambiguity; 1e-5 requires dev tuning.
+arm: B3_ALP
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+steps: 200
+save_freq: 25
+learning_rate: 0.000001
+temperature: 1.0
+clip_ratio_low: 0.2
+clip_ratio_high: 0.2
+loss_agg_mode: token-mean
+use_kl_loss: true
+kl_loss_coef: 0.001
+kl_loss_type: low_var_kl
+entropy_coeff: 0.0
+# Note: arXiv:2506.05256 prints beta=1e-7 in Eq.(2) with N=|y| (0.0008 at 8K); tune on dev set before formal runs.
+beta: 0.00001

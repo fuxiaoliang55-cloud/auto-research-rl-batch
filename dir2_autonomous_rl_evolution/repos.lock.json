@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "repositories": [
+    {
+      "name": "verl",
+      "url": "https://github.com/verl-project/verl.git",
+      "default_branch": "main",
+      "commit": "71cafa199b77e532e0bc985ab30d78f5c172519e"
+    },
+    {
+      "name": "AgentEvolver",
+      "url": "https://github.com/modelscope/AgentEvolver.git",
+      "default_branch": "main",
+      "commit": "a5a8db8689d6493b028107dcb4c27415441581dc"
+    },
+    {
+      "name": "ROLL",
+      "github_repository_id": 991939049,
+      "default_branch": "main",
+      "commit": "344f0838734a18def8f60a27e4b965b63cca9afe"
+    },
+    {
+      "name": "tau2-bench",
+      "url": "https://github.com/sierra-research/tau2-bench.git",
+      "default_branch": "main",
+      "commit": "9daa383b5fe51615248e320759c86a9e100ba5fa"
+    }
+  ]
+}

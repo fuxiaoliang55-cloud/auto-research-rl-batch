@@ -1,0 +1,33 @@
+# CM-VoC-RL v4 (Phase-5 Round-2): Concurrent Dyadic Martingale Filtration Ladder
+# Probes all reached dyadic anchors [64, 128, 256, 512, 1024, 2048, 4096] concurrently via RadixCache
+# and applies piecewise stopping-consistent F_{t-1}-measurable baseline at r*(t) = max{r: ell_r <= L_i and t >= t_start + ell_r}.
+# Controlled causal ablation vs H1 (mve_h1_cm_voc_rl.yaml): all optimizer, dual, scale, and loss settings identical.
+arm: H1_v4
+probe_mode: progressive_dyadic
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+steps: 200
+save_freq: 25
+learning_rate: 0.000001
+temperature: 1.0
+clip_ratio_low: 0.2
+clip_ratio_high: 0.28
+clip_ratio_c: 3.0
+loss_agg_mode: seq-mean-token-sum-norm
+norm_adv_by_std_in_grpo: false
+use_kl_loss: false
+kl_loss_coef: 0.0
+entropy_coeff: 0.0
+lagged_scale_momentum: 0.9
+probe_anchors: [64, 128, 256, 512, 1024, 2048, 4096]
+probe_answer_tokens: 32
+dual:
+  budget: null
+  kp: 0.00005
+  ki: 0.0
+  kd: 0.0
+  value: 0.0
+  lambda_min: 0.0
+  lambda_max: 0.00025

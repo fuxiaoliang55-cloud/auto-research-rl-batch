@@ -1,0 +1,23 @@
+# LASER-DE-inspired fixed-bracket adaptation (based on third_party/Laser length_penalty.py).
+# Uses official reversed adaptive n-gram repetition detector; omits the 500-prompt periodic monitor update.
+arm: B3_LASER_DE
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+steps: 200
+save_freq: 25
+learning_rate: 0.000001
+temperature: 0.6
+clip_ratio_low: 0.2
+clip_ratio_high: 0.28
+loss_agg_mode: token-mean
+use_kl_loss: true
+kl_loss_coef: 0.001
+kl_loss_type: low_var_kl
+entropy_coeff: 0.001
+reward_scalar: 0.5
+target_lengths:
+  high: 2048
+  medium: 4096
+  low: 6144

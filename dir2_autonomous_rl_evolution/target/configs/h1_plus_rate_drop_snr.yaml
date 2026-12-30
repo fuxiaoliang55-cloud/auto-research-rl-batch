@@ -1,0 +1,35 @@
+# H1+ RATE: Residual-Anchored Triad Evolution + Block Rubric Dropout (arXiv:2608.11669, f=0.30)
+# + RAGEN-2 SNR-Aware Filtering (arXiv:2604.06268, keep_frac=0.75)
+# Note: srar_alpha_step explicitly 0.0 until per-step rubric reward tensors are wired into veRL core.
+arm: H1+-RATE
+updates: 3
+ratcheted: true
+use_val_best_selection: true
+model: Qwen/Qwen3-8B
+user_sim_model: Qwen/Qwen3-32B
+strong_judge_model: Qwen/Qwen3-32B
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+learning_rate: 0.000001
+steps_per_generation: 100
+val_save_freq: 20
+val_floor_delta: 0.015
+rollout_sessions: 120
+canary_trials: 8
+seeds: [20261224, 20261225, 20261226]
+minimum_f1_gain: 0.15
+minimum_val_f1: 0.55
+maximum_clean_fpr: 0.10
+min_ratify_positives: 5
+min_ratify_negatives: 5
+min_precision_wilson_lb: 0.40
+non_regression_epsilon: 0.015
+minimum_predicted_reward: 0.8
+use_semantic_miner: true
+rubric_dropout_rate: 0.30
+rubric_dropout_min_kept: 3
+snr_keep_frac: 0.75
+srar_alpha_step: 0.0
+collab_mr_weight: 0.0

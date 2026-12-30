@@ -1,0 +1,2 @@
+*.sh text eol=lf
+**/eval/** -text -filter -ident !working-tree-encoding

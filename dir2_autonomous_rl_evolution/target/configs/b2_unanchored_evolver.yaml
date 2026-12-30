@@ -1,0 +1,21 @@
+arm: B2
+updates: 3
+ratcheted: false
+model: Qwen/Qwen3-8B
+user_sim_model: Qwen/Qwen3-32B
+strong_judge_model: Qwen/Qwen3-32B
+max_prompt_length: 2048
+max_response_length: 8192
+batch_size: 64
+group_size: 8
+learning_rate: 0.000001
+steps_per_generation: 100
+val_save_freq: 20
+val_floor_delta: 0.015
+rollout_sessions: 120
+canary_trials: 8
+seeds: [20261224, 20261225, 20261226]
+use_semantic_miner: true
+rubric_dropout_rate: 0.0
+snr_keep_frac: 1.0
+collab_mr_weight: 0.0
