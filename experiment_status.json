@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at_utc": "2027-01-02T07:01:11Z",
+  "updated_at_utc": "2027-01-02T12:11:06.920852Z",
   "internal_cohorts_do_not_run": [
     {
       "id": "dir1_qwen3_8b_main_table",
@@ -9,7 +9,12 @@
       "owner": "team_a_internal",
       "do_not_run_on_company_b": true,
       "status": "running_final_stage",
-      "progress_detail": "Phase-0 (39,200 rows) + B1 completed (100%); all 5 x (1x8) GPU shards (40 GPUs) running continuously (>35h-124h, 0 restarts) covering all 9 RL arms x 3 seeds = 27 runs; H1 seed1 (best_step=175), B5_LEASH seed1, H1_no_probe seeds 1-2, H1_zero_probe seed1+ sealed, H1_v4 shard on final seed 3/3, ablations shard on final seed 6/6. DO NOT RUN Qwen3-8B for Direction 1 on company_b."
+      "progress_detail": "Phase-0 (39,200 rows) + B1 completed (100%); all 5 x (1x8) GPU shards (40 GPUs) running continuously (>35h-124h, 0 restarts) covering all 9 RL arms x 3 seeds = 27 runs; H1 seed1 (best_step=175), B5_LEASH seed1, H1_no_probe seeds 1-2, H1_zero_probe seed1+ sealed, H1_v4 shard on final seed 3/3, ablations shard on final seed 6/6. DO NOT RUN Qwen3-8B for Direction 1 on company_b.",
+      "scheduler_summary": {
+        "running": 4,
+        "completed": 1,
+        "other": 0
+      }
     },
     {
       "id": "dir2_qwen3_4b_smoke",

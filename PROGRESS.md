@@ -5,9 +5,9 @@
 <!-- BEGIN INTERNAL COHORT STATUS -->
 - **Dir1 · Qwen3-8B · 收官中 / In final stage**
 
-  Phase-0（39,200 条）和 B1 已完成。最近一次汇报时，5 个八卡分片共 40 张 GPU 持续运行、零重启，覆盖 9 个 RL 训练组 × 3 个种子。请勿在同事集群重复运行 Dir1 Qwen3-8B。
+  Phase-0（39,200 条）和 B1 已完成。最近一次汇报时，5 个八卡分片共 40 张 GPU 持续运行、零重启，覆盖 9 个 RL 训练组 × 3 个种子。请勿在同事集群重复运行 Dir1 Qwen3-8B。 最新调度状态为 4 运行、1 完成、0 待确认。
 
-  Phase-0 (39,200 rows) + B1 completed (100%); all 5 x (1x8) GPU shards (40 GPUs) running continuously (>35h-124h, 0 restarts) covering all 9 RL arms x 3 seeds = 27 runs; H1 seed1 (best_step=175), B5_LEASH seed1, H1_no_probe seeds 1-2, H1_zero_probe seed1+ sealed, H1_v4 shard on final seed 3/3, ablations shard on final seed 6/6. DO NOT RUN Qwen3-8B for Direction 1 on company_b.
+  Latest scheduler status across five shards: 4 running, 1 complete, 0 requiring review. Prior milestone report: Phase-0 (39,200 rows) + B1 completed (100%); all 5 x (1x8) GPU shards (40 GPUs) running continuously (>35h-124h, 0 restarts) covering all 9 RL arms x 3 seeds = 27 runs; H1 seed1 (best_step=175), B5_LEASH seed1, H1_no_probe seeds 1-2, H1_zero_probe seed1+ sealed, H1_v4 shard on final seed 3/3, ablations shard on final seed 6/6. DO NOT RUN Qwen3-8B for Direction 1 on company_b.
 - **Dir2 · Qwen3-4B · 仅内部冒烟测试 / Internal smoke test only**
 
   正式 Dir2 表格统一使用同事集群 B300 上的 Qwen3-8B Actor 和 Qwen3-32B Judge。
