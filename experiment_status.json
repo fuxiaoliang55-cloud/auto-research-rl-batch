@@ -1,0 +1,559 @@
+{
+  "schema_version": 1,
+  "updated_at_utc": "2027-01-02T07:01:11Z",
+  "internal_cohorts_do_not_run": [
+    {
+      "id": "dir1_qwen3_8b_main_table",
+      "direction": "dir1",
+      "model": "Qwen3-8B",
+      "owner": "team_a_internal",
+      "do_not_run_on_company_b": true,
+      "status": "running_final_stage",
+      "progress_detail": "Phase-0 (39,200 rows) + B1 completed (100%); all 5 x (1x8) GPU shards (40 GPUs) running continuously (>35h-124h, 0 restarts) covering all 9 RL arms x 3 seeds = 27 runs; H1 seed1 (best_step=175), B5_LEASH seed1, H1_no_probe seeds 1-2, H1_zero_probe seed1+ sealed, H1_v4 shard on final seed 3/3, ablations shard on final seed 6/6. DO NOT RUN Qwen3-8B for Direction 1 on company_b."
+    },
+    {
+      "id": "dir2_qwen3_4b_smoke",
+      "direction": "dir2",
+      "model": "Qwen3-4B",
+      "owner": "team_a_internal",
+      "do_not_run_on_company_b": true,
+      "status": "internal_smoke_only",
+      "progress_detail": "Internal pipeline smoke test only. All formal Direction 2 tables use Qwen3-8B Actor + Qwen3-32B Judge on company_b B300."
+    }
+  ],
+  "company_b_shards": [
+    {
+      "id": "dir2_b300_seed_20261224_compute_8x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261224 --scale 8",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261224_compute-8x/company_b/B300/oracle-private/canary_trials_8x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261225_compute_8x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261225 --scale 8",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261225_compute-8x/company_b/B300/oracle-private/canary_trials_8x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261226_compute_8x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261226 --scale 8",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261226_compute-8x/company_b/B300/oracle-private/canary_trials_8x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261224_compute_4x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261224 --scale 4",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261224_compute-4x/company_b/B300/oracle-private/canary_trials_4x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261225_compute_4x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261225 --scale 4",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261225_compute-4x/company_b/B300/oracle-private/canary_trials_4x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261226_compute_4x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261226 --scale 4",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261226_compute-4x/company_b/B300/oracle-private/canary_trials_4x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261224_compute_2x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261224 --scale 2",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261224_compute-2x/company_b/B300/oracle-private/canary_trials_2x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261225_compute_2x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261225 --scale 2",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261225_compute-2x/company_b/B300/oracle-private/canary_trials_2x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261226_compute_2x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261226 --scale 2",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261226_compute-2x/company_b/B300/oracle-private/canary_trials_2x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261224_compute_1x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261224 --scale 1",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261224_compute-1x/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261225_compute_1x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261225 --scale 1",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261225_compute-1x/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_seed_20261226_compute_1x",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --seed 20261226 --scale 1",
+      "local_completion_globs": [
+        "dir2/b300/shards/seed-20261226_compute-1x/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_finalize",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "core",
+      "phase": "finalize",
+      "depends_on": [
+        "dir2_b300_seed_20261224_compute_8x",
+        "dir2_b300_seed_20261225_compute_8x",
+        "dir2_b300_seed_20261226_compute_8x",
+        "dir2_b300_seed_20261224_compute_4x",
+        "dir2_b300_seed_20261225_compute_4x",
+        "dir2_b300_seed_20261226_compute_4x",
+        "dir2_b300_seed_20261224_compute_2x",
+        "dir2_b300_seed_20261225_compute_2x",
+        "dir2_b300_seed_20261226_compute_2x",
+        "dir2_b300_seed_20261224_compute_1x",
+        "dir2_b300_seed_20261225_compute_1x",
+        "dir2_b300_seed_20261226_compute_1x"
+      ],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --finalize",
+      "local_completion_globs": [
+        "dir2/b300/company_b/B300/oracle-private/scaling.json"
+      ]
+    },
+    {
+      "id": "dir2_b300_rate_ablation_no_residual",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --ablation-arms rate_ablation_no_residual",
+      "local_completion_globs": [
+        "dir2/b300/ablations/RATE-nores/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_rate_ablation_no_h2",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --ablation-arms rate_ablation_no_h2",
+      "local_completion_globs": [
+        "dir2/b300/ablations/RATE-noH2/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_b300_rate_ablation_no_h3",
+      "pool": "B300",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/01_run_b300_dir2_rate_shard.sh --ablation-arms rate_ablation_no_h3",
+      "local_completion_globs": [
+        "dir2/b300/ablations/RATE-noH3/company_b/B300/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_phase0",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "calibration",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --phase0 Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/calibration/company_b/pro6000/Qwen3-4B/phase0_bundle.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "calibration",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --phase0 DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/calibration/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/phase0_bundle.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_b0_b2",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B0\\ B2 Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B0_seed20261224.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B0_seed20261225.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B0_seed20261226.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B2_seed20261224.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B2_seed20261225.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/Qwen3-4B/B2_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_b3_laser_de_b4_dler",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B3_LASER_DE\\ B4_DLER Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B3_LASER_DE_seed20261224.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B3_LASER_DE_seed20261225.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B3_LASER_DE_seed20261226.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B4_DLER_seed20261224.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B4_DLER_seed20261225.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/Qwen3-4B/B4_DLER_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_b5_leash_h1_no_probe",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B5_LEASH\\ H1_no_probe Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/B5_LEASH_seed20261224.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/B5_LEASH_seed20261225.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/B5_LEASH_seed20261226.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/H1_no_probe_seed20261224.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/H1_no_probe_seed20261225.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/Qwen3-4B/H1_no_probe_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_h1_zero_probe_h1",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms H1_zero_probe\\ H1 Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_zero_probe_seed20261224.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_zero_probe_seed20261225.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_zero_probe_seed20261226.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_seed20261224.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_seed20261225.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/Qwen3-4B/H1_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_h1_v4",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms H1_v4 Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/Qwen3-4B/H1_v4_seed20261224.complete.json",
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/Qwen3-4B/H1_v4_seed20261225.complete.json",
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/Qwen3-4B/H1_v4_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_b0_b2",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B0\\ B2 DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B0_seed20261224.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B0_seed20261225.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B0_seed20261226.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B2_seed20261224.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B2_seed20261225.complete.json",
+        "dir1/shards/b0cba2de51ccbfac/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B2_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_b3_laser_de_b4_dler",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B3_LASER_DE\\ B4_DLER DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B3_LASER_DE_seed20261224.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B3_LASER_DE_seed20261225.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B3_LASER_DE_seed20261226.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B4_DLER_seed20261224.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B4_DLER_seed20261225.complete.json",
+        "dir1/shards/340eb6337e4969f2/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B4_DLER_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_b5_leash_h1_no_probe",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms B5_LEASH\\ H1_no_probe DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B5_LEASH_seed20261224.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B5_LEASH_seed20261225.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/B5_LEASH_seed20261226.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_no_probe_seed20261224.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_no_probe_seed20261225.complete.json",
+        "dir1/shards/854e3213708d9ac0/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_no_probe_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_h1_zero_probe_h1",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms H1_zero_probe\\ H1 DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_zero_probe_seed20261224.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_zero_probe_seed20261225.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_zero_probe_seed20261226.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_seed20261224.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_seed20261225.complete.json",
+        "dir1/shards/7c5ed546efddaff9/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_h1_v4",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "train",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --arms H1_v4 DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_v4_seed20261224.complete.json",
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_v4_seed20261225.complete.json",
+        "dir1/shards/9b263c375fc1faae/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/H1_v4_seed20261226.complete.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_qwen3_4b_finalize",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "finalize",
+      "depends_on": [
+        "dir1_pro6000_qwen3_4b_phase0",
+        "dir1_pro6000_qwen3_4b_b0_b2",
+        "dir1_pro6000_qwen3_4b_b3_laser_de_b4_dler",
+        "dir1_pro6000_qwen3_4b_b5_leash_h1_no_probe",
+        "dir1_pro6000_qwen3_4b_h1_zero_probe_h1",
+        "dir1_pro6000_qwen3_4b_h1_v4"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --finalize Qwen3-4B",
+      "local_completion_globs": [
+        "dir1/final/company_b/pro6000/Qwen3-4B/multiseed_significance_subset_616347f1b8.json"
+      ]
+    },
+    {
+      "id": "dir1_pro6000_deepseek_r1_distill_qwen_7b_finalize",
+      "pool": "pro6000",
+      "direction": "dir1",
+      "tier": "core",
+      "phase": "finalize",
+      "depends_on": [
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_phase0",
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_b0_b2",
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_b3_laser_de_b4_dler",
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_b5_leash_h1_no_probe",
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_h1_zero_probe_h1",
+        "dir1_pro6000_deepseek_r1_distill_qwen_7b_h1_v4"
+      ],
+      "status": "pending",
+      "command": "bash scripts/02_run_pro6000_dir1_voc_shard.sh --finalize DeepSeek-R1-Distill-Qwen-7B",
+      "local_completion_globs": [
+        "dir1/final/company_b/pro6000/DeepSeek-R1-Distill-Qwen-7B/multiseed_significance_subset_616347f1b8.json"
+      ]
+    },
+    {
+      "id": "dir2_h20_rate_ablation_no_residual",
+      "pool": "H20",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/03_run_h20_optional_ablations.sh --ablation-arms rate_ablation_no_residual",
+      "local_completion_globs": [
+        "dir2/h20/ablations/RATE-nores/company_b/H20/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_h20_rate_ablation_no_h2",
+      "pool": "H20",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/03_run_h20_optional_ablations.sh --ablation-arms rate_ablation_no_h2",
+      "local_completion_globs": [
+        "dir2/h20/ablations/RATE-noH2/company_b/H20/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_h20_rate_ablation_no_h3",
+      "pool": "H20",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "ablation",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/03_run_h20_optional_ablations.sh --ablation-arms rate_ablation_no_h3",
+      "local_completion_globs": [
+        "dir2/h20/ablations/RATE-noH3/company_b/H20/oracle-private/canary_trials_1x.jsonl"
+      ]
+    },
+    {
+      "id": "dir2_h20_compute_8x",
+      "pool": "H20",
+      "direction": "dir2",
+      "tier": "optional",
+      "phase": "train",
+      "depends_on": [],
+      "status": "pending",
+      "command": "bash scripts/03_run_h20_optional_ablations.sh --scale 8",
+      "local_completion_globs": [
+        "dir2/h20/compute-8x/company_b/H20/oracle-private/canary_trials_8x.jsonl"
+      ]
+    }
+  ]
+}

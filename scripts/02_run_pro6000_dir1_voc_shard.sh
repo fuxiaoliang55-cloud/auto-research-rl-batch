@@ -3,10 +3,14 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/cluster_env.sh"
 
 usage() {
-    echo "Usage: bash scripts/02_run_pro6000_dir1_voc_shard.sh --list-shards | [--phase0 | --finalize | --arms 'ARM ...'] MODEL"
+    echo "Usage: bash scripts/02_run_pro6000_dir1_voc_shard.sh --list-shards | --list-pending | [--phase0 | --finalize | --arms 'ARM ...'] MODEL"
     echo "A bare MODEL runs the full cohort. MVE_ARMS also selects a worker shard."
 }
 if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then usage; exit 0; fi
+if [[ "${1:-}" == --list-pending ]]; then
+    shift
+    exec bash "$root/scripts/04_status_and_pending.sh" "$@" --pool pro6000 --commands-only
+fi
 select_pool pro6000
 export MVE_COHORT_PHASE="${MVE_COHORT_PHASE:-5}"
 script=02_run_pro6000_dir1_voc_shard.sh

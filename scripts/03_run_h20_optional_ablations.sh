@@ -3,9 +3,13 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/cluster_env.sh"
 
 usage() {
-    echo "Usage: bash scripts/03_run_h20_optional_ablations.sh --list-shards | --ablation-arms 'ARM ...' | --scale 1|2|4|8"
+    echo "Usage: bash scripts/03_run_h20_optional_ablations.sh --list-shards | --list-pending | --ablation-arms 'ARM ...' | --scale 1|2|4|8"
 }
 if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then usage; exit 0; fi
+if [[ "${1:-}" == --list-pending ]]; then
+    shift
+    exec bash "$root/scripts/04_status_and_pending.sh" "$@" --pool H20 --commands-only --include-optional
+fi
 select_pool H20
 dir2_models
 if [[ $# == 1 && "$1" == --list-shards ]]; then

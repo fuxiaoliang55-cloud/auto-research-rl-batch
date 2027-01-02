@@ -1,3 +1,8 @@
+> **先查进展，再提交 / Check progress before submitting jobs**
+> [双语进展 / Bilingual progress](PROGRESS.md) · [权威状态 / Authoritative status](experiment_status.json)
+> `git pull && bash scripts/04_status_and_pending.sh`
+> 各池启动脚本支持 `--list-pending` / Use each pool launcher's `--list-pending`.
+
 # External Cluster Research Batch (`company_b`)
 
 **Anti-confounding rule / 防混杂规则**

@@ -17,6 +17,10 @@ _AGENT_LOOP_MODULE = f"{_AGENT_LOOP_PACKAGE}.agent_loop"
 _CORE_ALGOS = "verl.trainer.ppo.core_algos"
 _RAY_TRAINER = "verl.trainer.ppo.ray_trainer"
 _MAIN_PPO = "verl.trainer.main_ppo"
+_FSDP_CKPT_MODULES = frozenset({
+    "verl.utils.checkpoint.fsdp_checkpoint_manager",
+    "verl.workers.engine.fsdp.utils.checkpoint_manager",
+})
 _REGISTRATION_MODULES = (
     _AGENT_LOOP_MODULE,
     f"{_AGENT_LOOP_PACKAGE}.single_turn_agent_loop",
@@ -322,7 +326,7 @@ def _wrap_spec_loader(spec):
 
 def _install_cached_wrappers():
     inflight = set()
-    for name in _WATCHED_MODULES | {_AGENT_LOOP_PACKAGE, *_REGISTRATION_MODULES, "torch"}:
+    for name in _WATCHED_MODULES | {_AGENT_LOOP_PACKAGE, *_REGISTRATION_MODULES, "torch", *_FSDP_CKPT_MODULES}:
         module = sys.modules.get(name)
         namespace = _module_namespace(module)
         if namespace is None:
@@ -334,6 +338,8 @@ def _install_cached_wrappers():
             _wrap_spec_loader(namespace.get("__spec__"))
         elif name in _WATCHED_MODULES:
             _install_lazy_hooks_on_loaded_module(name, module)
+        elif name in _FSDP_CKPT_MODULES:
+            patch_fsdp_checkpoint_manager(module)
     if inflight:
         _track_inflight_verl_imports(inflight)
 
@@ -357,20 +363,24 @@ def _finish_inflight_verl_imports():
                 return
         try:
             for name in sorted(names):
-                module = sys.modules.get(name)
-                # Observe only the import that was already running at setup time.
-                while module is not None and sys.modules.get(name) is module:
-                    namespace = _module_namespace(module)
-                    if namespace is None:
-                        break
-                    if not _is_initializing(namespace):
-                        if not _is_pending_module(module, namespace):
-                            _install_lazy_hooks_on_loaded_module(name, module)
-                        break
-                    sleep(0.001)
-        except Exception:
-            # A failed patch must not leave later callers waiting on this batch.
-            pass
+                try:
+                    module = sys.modules.get(name)
+                    # Observe only the import that was already running at setup time.
+                    while module is not None and sys.modules.get(name) is module:
+                        namespace = _module_namespace(module)
+                        if namespace is None:
+                            break
+                        if not _is_initializing(namespace):
+                            if not _is_pending_module(module, namespace):
+                                if name in _FSDP_CKPT_MODULES:
+                                    patch_fsdp_checkpoint_manager(module)
+                                else:
+                                    _install_lazy_hooks_on_loaded_module(name, module)
+                            break
+                        sleep(0.001)
+                except Exception:
+                    # Isolate failures per module so sibling inflight modules are still patched.
+                    pass
         finally:
             with _CONDITION:
                 _INFLIGHT_VERL_IMPORTS.difference_update(names)
@@ -381,10 +391,13 @@ def _track_inflight_verl_imports(names):
     global _INFLIGHT_VERL_WAITER
     with _CONDITION:
         _INFLIGHT_VERL_IMPORTS.update(names)
-    for name in names & _WATCHED_MODULES:
+    for name in names & (_WATCHED_MODULES | _FSDP_CKPT_MODULES):
         module = sys.modules.get(name)
         if type(module) is ModuleType:
-            _install_lazy_hooks_on_loaded_module(name, module)
+            if name in _FSDP_CKPT_MODULES:
+                patch_fsdp_checkpoint_manager(module)
+            else:
+                _install_lazy_hooks_on_loaded_module(name, module)
     with _CONDITION:
         if _INFLIGHT_VERL_WAITER is not None:
             return
@@ -497,6 +510,11 @@ class _PostImportLoader(importlib.abc.Loader):
             namespace["_mve_exec_complete"] = True
             _try_apply_pending_torch_seed_if_ready()
             return
+        if name in _FSDP_CKPT_MODULES:
+            self._loader.exec_module(module)
+            namespace["_mve_exec_complete"] = True
+            patch_fsdp_checkpoint_manager(module)
+            return
 
         depth = getattr(_TLS, "loading", 0)
         _TLS.loading = depth + 1
@@ -517,7 +535,7 @@ class _PostImportLoader(importlib.abc.Loader):
 
 class _VeRLFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
-        if fullname not in _WATCHED_MODULES and fullname not in {_AGENT_LOOP_PACKAGE, "torch"}:
+        if fullname not in _WATCHED_MODULES and fullname not in {_AGENT_LOOP_PACKAGE, "torch", *_FSDP_CKPT_MODULES}:
             return None
         # Downstream finders run under Python's import lock. Nested callbacks may
         # install wrappers, but must return before waiting for registration.
@@ -592,6 +610,365 @@ class _OptionalVerifierSdkFinder(importlib.abc.MetaPathFinder, importlib.abc.Loa
 
 _OPTIONAL_VERIFIER_SDK_FINDER = _OptionalVerifierSdkFinder()
 
+_CKPT_SAVE_TLS = threading.local()
+_LIBC_HANDLE = _MISSING
+_LOW_MEM_SAVE_COUNT = 0
+
+
+def _trim_host_memory(empty_cuda: bool = False) -> None:
+    global _LIBC_HANDLE
+    import gc
+
+    gc.collect()
+    if empty_cuda:
+        torch_mod = sys.modules.get("torch")
+        cuda_mod = getattr(torch_mod, "cuda", None) if torch_mod is not None else None
+        if cuda_mod is not None and callable(getattr(cuda_mod, "is_initialized", None)):
+            try:
+                if cuda_mod.is_initialized():
+                    cuda_mod.empty_cache()
+            except Exception:
+                pass
+    if _LIBC_HANDLE is _MISSING:
+        try:
+            import ctypes
+
+            _LIBC_HANDLE = ctypes.CDLL("libc.so.6")
+        except Exception:
+            _LIBC_HANDLE = None
+    if _LIBC_HANDLE is not None and hasattr(_LIBC_HANDLE, "malloc_trim"):
+        try:
+            _LIBC_HANDLE.malloc_trim(0)
+        except Exception:
+            pass
+
+
+def _parse_proc_mounts(mounts_text: str) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    for ln in mounts_text.splitlines():
+        parts = ln.split()
+        if len(parts) >= 3:
+            mnt = parts[1].replace("\\040", " ")
+            mnt_norm = "/" if mnt == "/" else mnt.rstrip("/")
+            entries.append((mnt_norm, parts[2].lower()))
+    # Longest mountpoint prefix wins so /tmp on disk under / beats or loses to a dedicated /tmp tmpfs accurately.
+    entries.sort(key=lambda item: len(item[0]), reverse=True)
+    return entries
+
+
+def _is_disallowed_scratch_fs(p_real: str, mount_entries: list[tuple[str, str]]) -> bool:
+    for mnt, fstype in mount_entries:
+        matched = (mnt == "/") or (p_real == mnt) or p_real.startswith(mnt + "/")
+        if matched:
+            return (
+                "fuse" in fstype
+                or fstype in {"tmpfs", "ramfs", "nfs", "nfs4", "cifs", "ossfs", "9p", "lustre", "ceph"}
+            )
+    return True
+
+
+def _resolve_local_ckpt_scratch(
+    min_free_bytes: int = 8 * (1024**3),
+    mounts_file: str = "/proc/mounts",
+) -> str | None:
+    import shutil
+
+    if min_free_bytes < 8 * (1024**3):
+        min_free_bytes = 8 * (1024**3)
+    mount_entries: list[tuple[str, str]] = []
+    if sys.platform.startswith("linux"):
+        if not mounts_file or not os.path.isfile(mounts_file):
+            return None
+        try:
+            with open(mounts_file, encoding="utf-8", errors="ignore") as mfh:
+                mount_entries = _parse_proc_mounts(mfh.read())
+        except OSError:
+            return None
+        if not mount_entries:
+            return None
+    elif mounts_file and os.path.isfile(mounts_file):
+        try:
+            with open(mounts_file, encoding="utf-8", errors="ignore") as mfh:
+                mount_entries = _parse_proc_mounts(mfh.read())
+        except OSError:
+            return None
+        if not mount_entries:
+            return None
+
+    cands = []
+    env_d = os.environ.get("MVE_LOCAL_CKPT_SCRATCH", "").strip()
+    if env_d:
+        cands.append(env_d)
+    cands.extend(["/tmp", "/var/tmp", "/sls-log"])
+    for cand in cands:
+        if not cand or not os.path.isdir(cand) or not os.access(cand, os.W_OK | os.X_OK):
+            continue
+        real_d = os.path.realpath(cand)
+        if mount_entries and _is_disallowed_scratch_fs(real_d, mount_entries):
+            continue
+        try:
+            if shutil.disk_usage(real_d).free >= min_free_bytes:
+                return real_d
+        except OSError:
+            continue
+    return None
+
+
+def _drop_fd_page_cache(fd: int) -> None:
+    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+            pass
+
+
+def _offload_ckpt_val_to_cpu(v, my_rank: int, cpu_mesh_cache: dict):
+    import copy
+    import torch
+
+    dtensor_cls = None
+    for dt_mod_name in ("torch.distributed.tensor", "torch.distributed._tensor"):
+        dt_mod = sys.modules.get(dt_mod_name)
+        if dt_mod is None:
+            try:
+                dt_mod = importlib.import_module(dt_mod_name)
+            except ImportError:
+                continue
+        dtensor_cls = getattr(dt_mod, "DTensor", None)
+        if dtensor_cls is not None:
+            break
+
+    if dtensor_cls is not None and isinstance(v, dtensor_cls):
+        loc = v._local_tensor.detach().contiguous()
+        cpu_loc = loc.to(device="cpu", copy=True) if loc.device.type != "cpu" else loc.clone()
+        dm = v.device_mesh
+        dm_key = id(dm)
+        cpu_dm = cpu_mesh_cache.get(dm_key)
+        if cpu_dm is None:
+            mesh_t = dm.mesh.detach()
+            mesh_cpu = mesh_t.to(device="cpu", copy=True) if mesh_t.device.type != "cpu" else mesh_t.clone()
+            dm_cls = type(dm)
+            try:
+                cpu_dm = dm_cls("cpu", mesh_cpu, mesh_dim_names=dm.mesh_dim_names, _init_backend=False)
+            except TypeError:
+                cpu_dm = object.__new__(dm_cls)
+                cpu_dm.__dict__.update(dm.__dict__)
+                cpu_dm.device_type = "cpu"
+                cpu_dm.mesh = mesh_cpu
+            cpu_mesh_cache[dm_key] = cpu_dm
+        return dtensor_cls.from_local(
+            cpu_loc,
+            cpu_dm,
+            v.placements,
+            run_check=False,
+            shape=v.shape,
+            stride=v.stride(),
+        )
+
+    if callable(getattr(v, "local_shards", None)):
+        raise TypeError(f"Unsupported ShardedTensor entry {type(v)!r} for standalone FSDPModelMerger")
+
+    if isinstance(v, torch.Tensor):
+        vt = v.detach().contiguous()
+        return vt.to(device="cpu", copy=True) if vt.device.type != "cpu" else vt.clone()
+    if isinstance(v, dict):
+        out_d = type(v)()
+        for k_sub, v_sub in v.items():
+            out_d[k_sub] = _offload_ckpt_val_to_cpu(v_sub, my_rank, cpu_mesh_cache)
+        return out_d
+    return v
+
+
+def _move_sharded_state_dict_to_cpu_pop(sd: dict, my_rank: int) -> dict:
+    keys = list(sd.keys())
+    cpu_sd = type(sd)()
+    cpu_mesh_cache: dict = {}
+    for k in keys:
+        val = sd.pop(k)
+        cpu_sd[k] = _offload_ckpt_val_to_cpu(val, my_rank, cpu_mesh_cache)
+        del val
+    _trim_host_memory(empty_cuda=True)
+    return cpu_sd
+
+
+def _write_all_raw(wfh, data: bytes | memoryview, dst_path: str, base_offset: int) -> int:
+    mv = memoryview(data)
+    total = len(mv)
+    off = 0
+    while off < total:
+        n_written = wfh.write(mv[off:])
+        if n_written is None or n_written <= 0:
+            raise OSError(f"Short/zero raw write to {dst_path} at byte offset {base_offset + off}/{base_offset + total}")
+        off += int(n_written)
+    return off
+
+
+def _save_state_dict_via_local_tmp(orig_torch_save, cpu_sd: dict, dst_path: str, my_rank: int, *args, **kwargs) -> None:
+    import tempfile
+
+    scratch_d = _resolve_local_ckpt_scratch()
+    prev_raw = getattr(_CKPT_SAVE_TLS, "in_raw_save", False)
+    if scratch_d is None:
+        raise RuntimeError(
+            "Low-RAM FSDP checkpoint save requires >=8 GiB free on a non-tmpfs non-FUSE local POSIX scratch directory "
+            "(checked MVE_LOCAL_CKPT_SCRATCH, /tmp, /var/tmp, /sls-log)"
+        )
+
+    fd, tmp_local = tempfile.mkstemp(prefix=f".mve_ckpt_r{my_rank}_", suffix=".pt", dir=scratch_d)
+    os.close(fd)
+    try:
+        _CKPT_SAVE_TLS.in_raw_save = True
+        try:
+            orig_torch_save(cpu_sd, tmp_local, *args, **kwargs)
+        finally:
+            _CKPT_SAVE_TLS.in_raw_save = prev_raw
+
+        tfd = os.open(tmp_local, os.O_RDONLY)
+        try:
+            exp_size = os.fstat(tfd).st_size
+            _drop_fd_page_cache(tfd)
+        finally:
+            os.close(tfd)
+
+        if exp_size <= 0:
+            raise RuntimeError(f"Serialized empty FSDP model shard in temporary scratch file: {tmp_local}")
+
+        # Release the entire ~4.10 GiB Python state_dict from host RSS before streaming to the destination.
+        cpu_sd.clear()
+        _trim_host_memory(empty_cuda=False)
+
+        chunk_bytes = 8 * 1024 * 1024
+        copied = 0
+        with open(tmp_local, "rb", buffering=0) as rfh:
+            rfd = rfh.fileno()
+            with open(dst_path, "wb", buffering=0) as wfh:
+                wfd = wfh.fileno()
+                while True:
+                    buf = rfh.read(chunk_bytes)
+                    if not buf:
+                        break
+                    copied += _write_all_raw(wfh, buf, dst_path, copied)
+                    _drop_fd_page_cache(rfd)
+                    _drop_fd_page_cache(wfd)
+                os.fsync(wfd)
+                _drop_fd_page_cache(wfd)
+            _drop_fd_page_cache(rfd)
+        dst_size = os.path.getsize(dst_path)
+        if copied != exp_size or dst_size != exp_size:
+            raise RuntimeError(
+                f"Corrupted/short checkpoint stream copy to {dst_path}: copied={copied}, dst_size={dst_size}, expected={exp_size}"
+            )
+        global _LOW_MEM_SAVE_COUNT
+        _LOW_MEM_SAVE_COUNT += 1
+    finally:
+        try:
+            os.unlink(tmp_local)
+        except OSError:
+            pass
+
+
+def patch_fsdp_checkpoint_manager(module) -> None:
+    if module is None:
+        return
+    cls = getattr(module, "FSDPCheckpointManager", None)
+    if cls is None or getattr(cls, "_mve_low_mem_ckpt_patched", False):
+        return
+    orig_save_ckpt = getattr(cls, "save_checkpoint", None)
+    orig_sharded_cfg = getattr(module, "ShardedStateDictConfig", None)
+    torch_mod = getattr(module, "torch", None) or sys.modules.get("torch")
+    if not callable(orig_save_ckpt) or not callable(orig_sharded_cfg) or torch_mod is None:
+        return
+
+    import inspect
+
+    cfg_sig = inspect.signature(orig_sharded_cfg)
+
+    @wraps(orig_sharded_cfg)
+    def _mve_sharded_state_dict_cfg(*args, **kwargs):
+        if getattr(_CKPT_SAVE_TLS, "active_manager", None) is not None:
+            try:
+                bound = cfg_sig.bind_partial(*args, **kwargs)
+                bound.arguments["offload_to_cpu"] = False
+                return orig_sharded_cfg(*bound.args, **bound.kwargs)
+            except TypeError:
+                kwargs = dict(kwargs)
+                kwargs["offload_to_cpu"] = False
+        return orig_sharded_cfg(*args, **kwargs)
+
+    if not getattr(torch_mod.save, "_mve_low_mem_ckpt_wrapped", False):
+        orig_torch_save = torch_mod.save
+
+        @wraps(orig_torch_save)
+        def _mve_ckpt_torch_save(obj, f, *args, **kwargs):
+            mgr = getattr(_CKPT_SAVE_TLS, "active_manager", None)
+            if (
+                mgr is None
+                or getattr(_CKPT_SAVE_TLS, "in_raw_save", False)
+                or not isinstance(obj, dict)
+                or not isinstance(f, (str, os.PathLike))
+            ):
+                return orig_torch_save(obj, f, *args, **kwargs)
+            f_str = os.fspath(f)
+            ws = int(getattr(mgr, "world_size", 1))
+            my_rank = int(getattr(mgr, "rank", 0))
+            if os.path.basename(f_str) != f"model_world_size_{ws}_rank_{my_rank}.pt":
+                return orig_torch_save(obj, f, *args, **kwargs)
+
+            dist_mod = getattr(torch_mod, "distributed", None)
+            use_dist = (
+                ws > 1
+                and dist_mod is not None
+                and callable(getattr(dist_mod, "is_initialized", None))
+                and dist_mod.is_initialized()
+            )
+            if not use_dist:
+                cpu_sd = _move_sharded_state_dict_to_cpu_pop(obj, my_rank)
+                _save_state_dict_via_local_tmp(orig_torch_save, cpu_sd, f_str, my_rank, *args, **kwargs)
+                del cpu_sd
+                _trim_host_memory(empty_cuda=False)
+                return None
+
+            for turn in range(ws):
+                err_box = [None]
+                caught_exc: BaseException | None = None
+                if turn == my_rank:
+                    try:
+                        cpu_sd = _move_sharded_state_dict_to_cpu_pop(obj, my_rank)
+                        _save_state_dict_via_local_tmp(orig_torch_save, cpu_sd, f_str, my_rank, *args, **kwargs)
+                        del cpu_sd
+                        _trim_host_memory(empty_cuda=False)
+                    except BaseException as exc:
+                        caught_exc = exc
+                        err_box[0] = f"Rank {my_rank} serialized FSDP checkpoint save failed: {type(exc).__name__}: {exc}"
+                dist_mod.broadcast_object_list(err_box, src=turn)
+                if caught_exc is not None:
+                    raise caught_exc
+                if err_box[0] is not None:
+                    raise RuntimeError(err_box[0])
+                dist_mod.barrier()
+            return None
+
+        _mve_ckpt_torch_save._mve_low_mem_ckpt_wrapped = True
+        _mve_ckpt_torch_save._mve_orig_torch_save = orig_torch_save
+        torch_mod.save = _mve_ckpt_torch_save
+
+    @wraps(orig_save_ckpt)
+    def _mve_low_mem_save_checkpoint(self, local_path, *args, **kwargs):
+        if local_path is None or os.environ.get("MVE_DISABLE_LOW_MEM_CKPT") == "1":
+            return orig_save_ckpt(self, local_path, *args, **kwargs)
+        _trim_host_memory(empty_cuda=True)
+        prev_mgr = getattr(_CKPT_SAVE_TLS, "active_manager", None)
+        _CKPT_SAVE_TLS.active_manager = self
+        try:
+            return orig_save_ckpt(self, local_path, *args, **kwargs)
+        finally:
+            _CKPT_SAVE_TLS.active_manager = prev_mgr
+            _trim_host_memory(empty_cuda=False)
+
+    module.ShardedStateDictConfig = _mve_sharded_state_dict_cfg
+    cls.save_checkpoint = _mve_low_mem_save_checkpoint
+    cls._mve_low_mem_ckpt_patched = True
+
 
 def install_optional_verifier_sdk_fallback():
     """Allow veRL's unused verifier to import, preferring any installed SDK."""
@@ -624,3 +1001,9 @@ def setup_worker_hook():
         activated = _ACTIVATED
     if not activated:
         _install_cached_wrappers()
+    else:
+        for mname in _FSDP_CKPT_MODULES:
+            mod = sys.modules.get(mname)
+            ns = _module_namespace(mod) if mod is not None else None
+            if mod is not None and ns is not None and not _is_pending_module(mod, ns):
+                patch_fsdp_checkpoint_manager(mod)

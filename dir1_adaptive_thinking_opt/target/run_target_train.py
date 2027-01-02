@@ -577,6 +577,12 @@ def trainer_command(config, args):
         "trainer.test_freq=-1",
         f"trainer.save_freq={save_freq}",
         "trainer.resume_mode=disable",
+        _hydra_override(
+            ref_cfg,
+            "actor_rollout_ref.actor.checkpoint.save_contents",
+            "[model]",
+            default_plus=False,
+        ),
         'trainer.logger=["console","tensorboard"]',
         f"trainer.default_local_dir={json.dumps(str(args.checkpoints.resolve()))}",
         f"hydra.run.dir={json.dumps(str(args.checkpoints.resolve() / 'hydra_run'))}",
@@ -642,7 +648,16 @@ def trainer_command(config, args):
         min_node_cpus = 12 * max(1, int(args.gpus_per_node))
         default_ray_cpus = max(min_node_cpus, os.cpu_count() or min_node_cpus)
         ray_cpus = max(min_node_cpus, int(os.environ.get("MVE_RAY_NUM_CPUS") or default_ray_cpus))
+        ray_obj_store_bytes = max(1024**3, int(os.environ.get("MVE_RAY_OBJECT_STORE_BYTES") or 4 * (1024**3)))
         cmd.append(f"ray_kwargs.ray_init.num_cpus={ray_cpus}")
+        cmd.append(
+            _hydra_override(
+                ref_cfg,
+                "ray_kwargs.ray_init.object_store_memory",
+                ray_obj_store_bytes,
+                default_plus=True,
+            )
+        )
     elif not os.environ.get("RAY_ADDRESS") and not args.print_command:
         raise ValueError("Multi-node training requires the current same-pool RAY_ADDRESS")
     return cmd
